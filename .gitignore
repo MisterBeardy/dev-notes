@@ -1,0 +1,4 @@
+node_modules/
+.devnotes/
+test-results/
+playwright-report/
