@@ -1,6 +1,6 @@
 # @misterbeardy/dev-notes
 
-Alt+N dev notes for Vite web games. While you play the game under `vite`, press
+Alt+N dev notes for web games. While you play the game under `vite`, press
 **Alt+N** (or the small **Note** button in the bottom-left corner): the widget
 takes a picture of the window, the 3D scene included, then opens a box for one
 line about what is wrong. The note, the picture and a little context (the
@@ -11,8 +11,13 @@ as two files in the project's `.devnotes/` folder, which git ignores. Later,
 It runs only under `vite` in development. A production build never carries it,
 and the build fails if anything of it slips in.
 
+A page that is not served by Vite (a Next.js app, say) mounts the same widget
+in code and takes notes with a route handler: see
+[Any page: Next.js and others](#any-page-nextjs-and-others) (new in 0.2.0).
+
 - [Install](#install) · [Vite setup](#vite-setup) · [Three.js](#threejs-the-3d-scene-in-the-picture)
   · [Keyboard and mouse](#the-keyboard-the-mouse-and-pausing)
+- [Any page: Next.js and others](#any-page-nextjs-and-others) · [A strict Content-Security-Policy](#a-strict-content-security-policy)
 - [What the picture contains](#what-the-picture-contains) · [Where notes are kept](#where-notes-are-kept)
   · [/notes with Claude Code](#notes-with-claude-code)
 - [Keeping it out of production](#keeping-it-out-of-production) · [Security model](#security-model)
@@ -27,9 +32,11 @@ registry release):
 npm install -D github:MisterBeardy/dev-notes#v0.1.0
 ```
 
-It needs Node 20 or newer and Vite 6.4.6+, 7.3.8+ or 8.3.7+ (older Vite
-releases lack the 2025 and 2026 `server.fs.deny` fixes this relies on). It has
-no runtime dependencies: the browser side is prebuilt in `dist/`.
+It needs Node 20 or newer and, for the Vite plugin, Vite 6.4.6+, 7.3.8+ or
+8.3.7+ (older Vite releases lack the 2025 and 2026 `server.fs.deny` fixes this
+relies on). Without Vite it needs no bundler of its own (the widget and the
+route handler are below). It has no runtime dependencies: the browser side is
+prebuilt in `dist/`.
 
 To move to a newer release, install its tag the same way, and read the
 **Upgrading** notes in `CHANGELOG.md` for every release in between.
@@ -172,6 +179,196 @@ game listens for.
 `onOpen` is the place to clear held input and pause; `onClose` to reset the
 game's clock, so the time the box was open does not arrive as one huge frame.
 
+## Any page: Next.js and others
+
+New in 0.2.0. A page that Vite does not serve gets the same widget from
+`@misterbeardy/dev-notes/widget` and calls `mount()` itself, and the server
+takes the notes with `handleNoteRequest` from `@misterbeardy/dev-notes/node`,
+a handler that takes a web `Request` and returns a `Response`. Nothing is
+injected into the page and nothing is added to the server on its own: both are
+code in the app, behind a development-only check.
+
+### The widget, from a client component
+
+```js
+// app/dev-notes.js
+'use client';
+import { useEffect } from 'react';
+
+export default function DevNotes({ commit }) {
+    useEffect(() => {
+        let api = null;
+        let gone = false;
+        if (process.env.NODE_ENV === 'development') {
+            import('@misterbeardy/dev-notes/widget').then(({ mount }) => {
+                if (!gone) api = mount({ endpoint: '/api/dev-notes', commit });
+            });
+        }
+        return () => { gone = true; api?.unmount(); };
+    }, [commit]);
+    return null;
+}
+```
+
+The `import()` is **inside** the `if`. Do not turn it round into an early
+`return` with the `import()` after it: some bundlers drop the code inside a
+dead branch but not the code after an early return, and the widget ends up in
+the production bundle (`next build --webpack` and esbuild both do this; Next's
+default Turbopack build happened not to; `check-build` catches it either way).
+
+Render `<DevNotes />` once, in the root layout. Calling `mount()` while a
+widget is mounted returns that widget and ignores the new options; `unmount()`
+takes every part of it away, and keeps what was attached for the next
+`mount()`, so React's StrictMode (mount, unmount, mount) is fine. After
+`unmount()` the key listener stays on the page but takes no key, Alt+N
+included, until the next `mount()`.
+
+`mount(options)` returns `{ unmount, attach, open, close }` and takes:
+
+| Option | Default | What it does |
+|---|---|---|
+| `endpoint` | `'/__devnotes/note'` | Where notes are sent. A path on the page's own origin (the endpoint refuses any other origin). |
+| `commit` | `null` | The commit the page was built from, kept as the note's `pageCommit`. |
+| `button` | `true` | Show the small Note button. |
+| `shortcut` | `true` | `true` for Alt+N, `false` for none (the button only), or `(keydownEvent) => boolean` for another key. |
+| `headers` | `{}` | More headers for the note request, such as a CSRF token the server's `authorize` checks. `Content-Type`, `Content-Length`, `Origin`, `Cookie`, `Host` and `X-Dev-Notes` are never replaced. |
+| `nonce` | none | For the one `<style>` element, only in a browser without constructable stylesheets (below). |
+| `secretPaths`, `secretQueryPaths` | `[]` | As the plugin's: what is taken out of the page's address before it is sent. |
+
+For the 3D scene, the widget's `attach` works as in
+[Three.js](#threejs-the-3d-scene-in-the-picture). Load it the same way, behind
+the check, so it can never reach a production bundle; it waits for the widget
+if it comes first:
+
+```js
+if (process.env.NODE_ENV === 'development') {
+    import('@misterbeardy/dev-notes/attach').then(({ attach }) => {
+        detach = attach({ renderer, scene, camera });
+    });
+}
+```
+
+### The route handler
+
+`allowUnknownRemote: true` below is safe **only** because the dev server
+listens on loopback alone, so `package.json` must say:
+
+```json
+"dev": "next dev -H 127.0.0.1"
+```
+
+```js
+// app/api/dev-notes/route.js
+export async function POST(request) {
+    if (process.env.NODE_ENV === 'development') {
+        const { handleNoteRequest } = await import('@misterbeardy/dev-notes/node');
+        return handleNoteRequest(request, { allowUnknownRemote: true });
+    }
+    return new Response('Not found.', { status: 404 });
+}
+```
+
+It takes a note exactly as the Vite plugin's endpoint does (the same code: same
+origin, `X-Dev-Notes: 1`, multipart under the size cap, a real PNG, 60 an hour,
+500 in the folder; see [Security model](#security-model)) and keeps it in
+`.devnotes/` in the server's working folder (`dir` or `DEV_NOTES_DIR` to move
+it). Run `npx --no -- dev-notes init` once for `.gitignore` and `/notes`: the
+handler does not touch `.gitignore`. Its options are the plugin's that are
+about a note (`dir`, `root`, `maxNotes`, `perHour`, `secretPaths`,
+`secretQueryPaths`, `ids`, `username`, `git`, `forbidDirs`, `logger`), and:
+
+| Option | Default | What it does |
+|---|---|---|
+| `remoteAddress` | none | The caller's address: a string, or `(request) => string` (may be async), from somewhere the app trusts. A `Request` carries no socket, so the handler cannot see it for itself. Never pass a header such as `X-Forwarded-For`: the caller writes those. |
+| `allowUnknownRemote` | `false` | With no `remoteAddress`, or one that gave nothing, every request gets 404 (it fails closed). `true` lets them through, and is only honest when the server listens on loopback alone: `next dev -H 127.0.0.1` (Next.js listens on every address by default, so other machines on the network could reach it). A known address that is not loopback is refused either way. A warning is logged once when it is on. |
+| `authorize` | none | `(request) => true` to let a note in: the app's own check (its sign-in, a CSRF header the page sent with `mount({ headers })`). Run after the origin checks and before the body is read; it must not read the body itself. Anything but `true` (or a throw) is 403; a `Response` is answered as it is (the Connect handler's `authorize(req)` does the same). |
+| `allowedHosts` | `[]` | More `Host` names than the local ones, as Vite's `server.allowedHosts`. |
+| `allowProduction` | `false` | With `NODE_ENV=production` the handler answers 404 to everything, so a route left in a production build takes nothing. |
+| `forbidDirs` | `[]` | Folders the notes folder may not be in. Give it `['public']` if `dir` could land there. |
+
+`createNoteRequestHandler(options)` makes one handler with the options fixed
+(the notes folder is checked when it is made); `handleNoteRequest` takes them
+on every call and keeps the hourly limit per notes folder, also across a
+module the dev server reloads.
+
+### Keys first: the key listener script
+
+Under Vite, the key listener runs as the first script in `<head>`, before the
+game's own code, so it sees every key first. `mount()` adds the same listeners
+when it runs, which in a client component is after the page's own scripts and
+other components' effects. A page that relies on `mount()` alone loses this:
+**a key listener the game added on `window` in the capture phase before
+`mount()` ran sees Alt+N, and sees the keys typed into the open box.** (Keyup,
+the mouse and everything else behave as under Vite.) Pause the game's input in
+`onOpen` if that matters, or put the key listener first in `<head>` yourself.
+It is a classic script with no inline code, served by `handleKeysRequest`
+(the same walls as a note):
+
+```js
+// app/api/dev-notes/keys/route.js, with "dev": "next dev -H 127.0.0.1" in package.json
+export async function GET(request) {
+    if (process.env.NODE_ENV === 'development') {
+        const { handleKeysRequest } = await import('@misterbeardy/dev-notes/node');
+        return handleKeysRequest(request, { allowUnknownRemote: true });
+    }
+    return new Response('Not found.', { status: 404 });
+}
+```
+
+```js
+// app/layout.js, in <head>
+{process.env.NODE_ENV === 'development' ? <script src="/api/dev-notes/keys" /> : null}
+```
+
+(A route folder cannot be called `__devnotes` in Next.js: a folder whose name
+starts with `_` is private and not routed.) The file itself is
+`@misterbeardy/dev-notes/keys` (`dist/keys.js`), for a server that serves it
+some other way.
+
+### Keeping it out of a Next.js production build
+
+`process.env.NODE_ENV` is replaced with `"production"` when Next.js builds, so
+the checks above are dead code, and a dynamic `import()` inside dead code is
+never bundled. Keep to that shape: **a dynamic `import()` inside an
+`if (process.env.NODE_ENV === 'development') { … }`**, never after an early
+return. A static `import … from '@misterbeardy/dev-notes/widget'`, a dynamic
+one with no check, or a check on anything the bundler cannot read at build
+time (a `window` flag, a variable it does not define) puts the widget in the
+build. There is no Vite build guard here, so run `check-build` over the client
+output in CI:
+
+```yaml
+- run: npm run build
+- run: npx --no -- dev-notes check-build .next/static
+```
+
+It fails (exit 1) when the widget is there. The server output
+(`.next/server`) should be clean too with the routes above; the widget never
+runs there, and a route left in it answers 404 in production anyway.
+
+## A strict Content-Security-Policy
+
+The widget runs under a policy with no `'unsafe-inline'` and no `'unsafe-eval'`:
+it has no inline script and no inline event handler, and never sets a style
+attribute with `setAttribute` (it goes through the CSSOM, `element.style`,
+which a policy does not govern). It needs:
+
+- `img-src` to allow `data:` and `blob:`: the picture is drawn through an SVG
+  `data:` URL, and the box shows it from a `blob:` URL.
+- `connect-src` to allow the endpoint (`'self'` does).
+- `script-src` to allow the widget's own file, and the key listener's if you
+  serve it (`'self'` does; with a nonce-based policy and `'strict-dynamic'`,
+  give the `<script src>` the page's nonce).
+
+Its look is one constructable stylesheet (`document.adoptedStyleSheets`, which
+no policy governs either). A browser without them (all current ones have them)
+gets one `<style data-dev-notes>` element instead, which needs
+`style-src 'unsafe-inline'` or the page's nonce: `mount({ nonce })`. The
+picture makes a hidden `srcdoc` frame while it is drawn (modern-screenshot's,
+to read the browser's default styles); it holds no script. The browser suite
+takes a note, picture and 3D scene included, on a page served with
+`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:`.
+
 ## What the picture contains
 
 The window as it is, at its scroll position, as a PNG at the window's pixel
@@ -182,7 +379,7 @@ HUD and anything else over the scene lands on top of it, and anything behind
 it stays behind. The JSON says what it was made from: `capture: { dom, webgl,
 method }` (`webgl` is how many attached canvases were drawn).
 
-Limits in 0.1.0:
+Limits:
 
 - Only the window's own area. Nothing scrolled out of view.
 - While the picture is drawn (a few hundred milliseconds) the game keeps
@@ -233,7 +430,7 @@ exclusively, so two notes never share one. Nothing is ever deleted.
 
 Notes from another machine can be read here by copying their `.png` and
 `.json` into the notes folder's `pulled/` folder; `list` and `done` read both
-places. (A `pull` command is planned; it is not in 0.1.0.)
+places. (A `pull` command is planned; it is not in this release.)
 
 ## /notes with Claude Code
 
@@ -284,6 +481,14 @@ Three walls:
 The plugin line, the devDependency and `.claude/commands/notes.md` do travel
 with the code to every branch; they are inert outside `vite` in development.
 
+`@misterbeardy/dev-notes/widget` carries the markers too, so the build guard
+fails a Vite build that bundles it (an unguarded import, static or dynamic).
+Behind `if (import.meta.env.DEV)` with a dynamic `import()` it is left out of a
+production build, minified or not. A Vite build run with
+`NODE_ENV=development` has `import.meta.env.DEV` true, so it carries the widget,
+and the guard fails it. Outside Vite, see
+[Keeping it out of a Next.js production build](#keeping-it-out-of-a-nextjs-production-build).
+
 ## Security model
 
 The notes endpoint only ever exists inside the `vite` dev server, in
@@ -315,7 +520,21 @@ development. It is built for one person on their own machine.
   second wall.
 - Every answer is `Cache-Control: no-store` and `nosniff`.
 
-Not in 0.1.0: taking notes from another machine (a game served from a
+The fetch-style handler (`handleNoteRequest`) asks the same questions, with
+one difference: a web `Request` does not say where it came from, so the caller's
+address comes from the app (`remoteAddress`), and an unknown one is refused
+unless the app says the server listens on loopback alone
+(`allowUnknownRemote`). **The `Host`, `Origin` and `X-Dev-Notes` checks stop a
+web page in a browser; they do not stop a program on another machine, which
+can send any headers it likes. Only the caller's address does that, so with
+`allowUnknownRemote` it is binding the server to loopback
+(`next dev -H 127.0.0.1`) that keeps other machines out.** Who is asking is
+checked before anything else, so a caller from elsewhere gets 404 before the
+notes folder is looked at. It also answers 404 to everything under
+`NODE_ENV=production`, and runs the app's own `authorize` before it reads a
+note. See [The route handler](#the-route-handler).
+
+Not in 0.2.0: taking notes from another machine (a game served from a
 container or a server on the network). That will come back with a mandatory
 token, not as an open switch.
 
@@ -336,22 +555,25 @@ token, not as an open switch.
   solved.
 - **A bare `%` in a request path** (not followed by two hex digits) gets a 404
   from the plugin's path check. Vite refuses such a path as well.
-- Alt+N is the only shortcut in 0.1.0; with `button: false` it is the only
-  way in.
+- Under Vite, Alt+N is the only shortcut; with `button: false` it is the only
+  way in. `mount()` takes another (`shortcut`).
 
 ## Plain Node
 
 `@misterbeardy/dev-notes/node` exports what the plugin is made of:
 `createDevNotesHandler(options)` (a Connect-style `(req, res, next)` handler for
-`POST /__devnotes/note` with every check above), `saveNote`, `listNotes`,
-`resolveNotesDir`, `FolderFull` and `NotesDirRefused`. Serving the widget's
-files (`dist/keys.js`, then `dist/widget.js`) from another server is possible
-but not documented in 0.1.0; the Vite plugin is the supported way in.
+`POST /__devnotes/note` with every check above, and an `authorize(req)` option
+as the route handler's), `handleNoteRequest`, `createNoteRequestHandler`,
+`handleKeysRequest` and `keysScript` (the fetch-style ones, above), `saveNote`,
+`listNotes`, `resolveNotesDir`, `FolderFull` and `NotesDirRefused`. A page on
+such a server loads the widget as in
+[Any page](#any-page-nextjs-and-others).
 
 ## Licence
 
 MIT; see `LICENSE`. `dist/widget.js` includes
-[modern-screenshot](https://github.com/qq15725/modern-screenshot) 4.7.0, MIT;
-its notice is at the top of that file and in `dist/THIRD-PARTY-NOTICES.md`.
+[modern-screenshot](https://github.com/qq15725/modern-screenshot) 4.7.0, MIT,
+changed in one place for a strict Content-Security-Policy (`build.mjs`); its
+notice is at the top of that file and in `dist/THIRD-PARTY-NOTICES.md`.
 
 Contributing and releasing: `CONTRIBUTING.md`.

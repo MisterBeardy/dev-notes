@@ -20,6 +20,7 @@
       extraTooLarge: "That note carried too much from the game.",
       unreadable: "That note could not be read.",
       crossSite: "That note did not come from this page.",
+      notAllowed: "This dev server did not let that note in.",
       tooMany: `That is ${perHour} notes this hour. Wait a while, then send it again.`,
       folderFull: `${maxNotes} notes are waiting in this project. Handle some, then send this one again.`,
       notSaved: "The note could not be saved. Try again in a moment."
@@ -39,13 +40,24 @@
       // 'idle' | 'capturing' | 'open'
       mode: "idle",
       pending: false,
+      // True after the widget was unmounted: the listeners stay (they cannot be put back first in line later) but
+      // take nothing, so Alt+N reaches the page again and nothing is remembered for a later mount.
+      inert: false,
       onShortcut: null,
       onKey: null,
+      isShortcut: isNoteShortcut,
       glCanvases: typeof WeakSet === "function" ? /* @__PURE__ */ new WeakSet() : null
     };
     const onKeyDown = (e) => {
+      if (state.inert) return;
       if (state.mode === "idle") {
-        if (!isNoteShortcut(e)) return;
+        let hit = false;
+        try {
+          hit = typeof state.isShortcut === "function" && !!state.isShortcut(e);
+        } catch {
+          hit = false;
+        }
+        if (!hit) return;
         e.preventDefault();
         e.stopImmediatePropagation();
         if (e.repeat) return;
@@ -58,7 +70,7 @@
       else e.preventDefault();
     };
     const onKeyPress = (e) => {
-      if (state.mode !== "idle") e.stopImmediatePropagation();
+      if (!state.inert && state.mode !== "idle") e.stopImmediatePropagation();
     };
     const capture = { capture: true };
     g.addEventListener("keydown", onKeyDown, capture);

@@ -1,0 +1,160 @@
+// `@misterbeardy/dev-notes/widget` on a page with no Vite, under a strict Content-Security-Policy (no inline script
+// or style; pictures from data: and blob:), mounted in code with an endpoint of its own, and notes taken by the
+// fetch-style handler (plain-server.js). Runs in Chromium, Firefox and WebKit.
+import { test, expect } from '@playwright/test';
+import { startPlain } from './plain-server.js';
+import { readNotes, sample, near, needWebGL, COLOURS } from './game.js';
+
+let site;
+test.beforeAll(async () => { site = await startPlain(); });
+test.afterAll(async () => { await site?.close(); });
+
+async function open(page, query = '') {
+    const console = [];
+    page.on('console', (m) => { if (m.type() === 'error') console.push(m.text()); });
+    await page.goto(`${site.url}${query}`);
+    await page.waitForFunction(() => window.game?.ready && window.__devnotes_widget__);
+    return console;
+}
+
+async function sendFromBox(page, text) {
+    await expect(page.locator('dialog.dn-box')).toBeVisible();
+    await page.locator('#dn-text').fill(text);
+    await page.keyboard.press('Enter');
+}
+
+test.describe('the picture and the note, under a strict CSP', () => {
+    test.beforeEach(async ({ page, browserName }) => { await needWebGL(test, page, browserName); });
+
+    test('Alt+N, send: the note is kept with the page commit, the picture has the scene and the HUD, nothing refused', async ({ page }) => {
+        const errors = await open(page, '?keys=1');
+        const before = (await readNotes(site.notesDir)).length;
+        await page.keyboard.press('Alt+KeyN');
+        // The look came from the adopted stylesheet (no <style> element was needed), so the box is styled.
+        await expect(page.locator('dialog.dn-box')).toHaveCSS('background-color', 'rgb(29, 31, 36)');
+        await sendFromBox(page, 'The cube clips the HUD here');
+        await expect(page.getByText('Note kept.')).toBeVisible();
+        let notes = [];
+        await expect.poll(async () => (notes = await readNotes(site.notesDir)).length).toBe(before + 1);
+        const { doc, png } = notes.at(-1);
+        expect(doc.note).toBe('The cube clips the HUD here');
+        expect(doc.pageCommit).toBe('abc1234');
+        expect(doc.extra).toEqual({ page: 'plain' });
+        expect(doc.capture).toEqual({ dom: true, webgl: 1, method: 'swap' });
+        expect(doc.screenshotError).toBeNull();
+        expectNear(sample(png, 400, 300), COLOURS.red, 'the cube');
+        expectNear(sample(png, 215, 165), COLOURS.blue, 'the clear colour');
+        expectNear(sample(png, 30, 25), COLOURS.hud, 'the HUD');
+        expectNear(sample(png, 10, 590), COLOURS.sand, 'the page');
+        expect(await page.evaluate(() => window.game.violations)).toEqual([]);
+        expect(errors.filter((e) => /Content Security Policy|Content-Security-Policy|CSP/i.test(e))).toEqual([]);
+        expect(await page.locator('style[data-dev-notes]').count()).toBe(0);
+    });
+});
+
+function expectNear(got, want, what) {
+    expect(near(got, want), `${what}: got rgba(${got.join(', ')}), want rgb(${want.join(', ')})`).toBe(true);
+}
+
+test.describe('the keyboard and the options', () => {
+    test.beforeEach(async ({ page, browserName }) => { await needWebGL(test, page, browserName); });
+
+    test('with the key listener script first, the game\'s early capture listener never sees Alt+N or the typing', async ({ page }) => {
+        await open(page, '?keys=1');
+        await page.keyboard.press('Alt+KeyN');
+        await expect(page.locator('dialog.dn-box')).toBeVisible();
+        await page.keyboard.type('wasd');
+        await page.keyboard.press('Escape');
+        await expect(page.locator('dialog.dn-box')).toBeHidden();
+        // Alt itself goes down before N, as a key of its own, and the game sees it; nothing after it.
+        expect(await page.evaluate(() => window.game.keydowns)).toEqual(['AltLeft']);
+    });
+    test('without it (mount() alone), the box still opens, but a listener the game added first sees the keys (the documented loss)', async ({ page }) => {
+        await open(page);
+        await page.keyboard.press('Alt+KeyN');
+        await expect(page.locator('dialog.dn-box')).toBeVisible();
+        await page.keyboard.type('w');
+        await page.keyboard.press('Escape');
+        await expect(page.locator('dialog.dn-box')).toBeHidden();
+        const seen = await page.evaluate(() => window.game.keydowns);
+        expect(seen).toContain('KeyN');
+        expect(seen).toContain('KeyW');
+    });
+    test('shortcut: false leaves only the button; a function of its own opens it', async ({ page }) => {
+        await open(page, '?shortcut=off');
+        await page.keyboard.press('Alt+KeyN');
+        await page.waitForTimeout(300);
+        await expect(page.locator('dialog.dn-box')).toBeHidden();
+        await expect(page.locator('.dn-dock .dn-btn')).not.toHaveAttribute('aria-keyshortcuts', /./);
+        await page.locator('.dn-dock .dn-btn').click();
+        await expect(page.locator('dialog.dn-box')).toBeVisible();
+        await page.keyboard.press('Escape');
+
+        await open(page, '?shortcut=f2&keys=1');
+        await page.keyboard.press('Alt+KeyN');
+        await page.waitForTimeout(300);
+        await expect(page.locator('dialog.dn-box')).toBeHidden();
+        await page.keyboard.press('F2');
+        await expect(page.locator('dialog.dn-box')).toBeVisible();
+    });
+    test('the app\'s authorize() refuses a note without its header, and the box says so and keeps the text', async ({ page }) => {
+        await open(page, '?csrf=0');
+        const before = (await readNotes(site.notesDir)).length;
+        await page.keyboard.press('Alt+KeyN');
+        await sendFromBox(page, 'should be refused');
+        await expect(page.locator('.dn-error')).toHaveText('This dev server did not let that note in.');
+        await expect(page.locator('#dn-text')).toHaveValue('should be refused');
+        expect((await readNotes(site.notesDir)).length).toBe(before);
+    });
+    test('unmount() takes every part away; Alt+N then reaches the page, and a later mount does not open the box', async ({ page }) => {
+        await open(page, '?keys=1');
+        const parts = () => page.evaluate(() => [
+            document.querySelectorAll('[data-dev-notes]').length, document.adoptedStyleSheets.length, !!window.__devnotes_widget__,
+        ]);
+        const mounted = await parts();
+        await page.evaluate(() => window.unmountNotes());
+        expect(await parts()).toEqual([0, mounted[1] - 1, false]);
+        await page.evaluate(() => { window.game.keydowns = []; });
+        await page.keyboard.press('Alt+KeyN');
+        expect(await page.evaluate(() => window.game.keydowns)).toContain('KeyN');
+        await page.evaluate(() => window.mountNotes());
+        expect(await parts()).toEqual(mounted);
+        await page.waitForTimeout(300);
+        await expect(page.locator('dialog.dn-box')).toBeHidden();
+    });
+    test('unmounted and mounted again while a picture is being drawn: the old one finishes quietly, and the keys still work', async ({ page }) => {
+        await open(page, '?keys=1');
+        // open() runs up to its first await (the picture) and returns; the unmount and the mount land in that window.
+        await page.evaluate(() => {
+            window.devNotesApi.open();
+            window.unmountNotes();
+            window.mountNotes();
+        });
+        // Long enough for the first widget's picture to finish.
+        await page.waitForTimeout(1500);
+        await expect(page.locator('dialog.dn-box')).toHaveCount(1);
+        await expect(page.locator('dialog.dn-box')).toBeHidden();
+        await page.evaluate(() => { window.game.keydowns = []; });
+        await page.keyboard.press('KeyW');
+        expect(await page.evaluate(() => window.game.keydowns)).toEqual(['KeyW']);
+        await page.keyboard.press('Alt+KeyN');
+        await expect(page.locator('dialog.dn-box')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.locator('dialog.dn-box')).toBeHidden();
+        await page.keyboard.press('KeyD');
+        expect(await page.evaluate(() => window.game.keydowns)).toEqual(['KeyW', 'AltLeft', 'KeyD']);
+    });
+    test('a remount (React StrictMode does one) keeps what was attached: the scene is still in the picture', async ({ page }) => {
+        await open(page);
+        await page.evaluate(() => { window.unmountNotes(); window.mountNotes(); });
+        const before = (await readNotes(site.notesDir)).length;
+        await page.keyboard.press('Alt+KeyN');
+        await sendFromBox(page, 'after a remount');
+        let notes = [];
+        await expect.poll(async () => (notes = await readNotes(site.notesDir)).length).toBe(before + 1);
+        const { doc, png } = notes.at(-1);
+        expect(doc.capture).toEqual({ dom: true, webgl: 1, method: 'swap' });
+        expect(doc.extra).toEqual({ page: 'plain' });
+        expectNear(sample(png, 400, 300), COLOURS.red, 'the cube');
+    });
+});

@@ -1,7 +1,10 @@
 # Third-party notices
 
 `dist/widget.js` includes modern-screenshot 4.7.0
-(https://github.com/qq15725/modern-screenshot), under this licence:
+(https://github.com/qq15725/modern-screenshot), under this licence. It is changed
+in one place: the stylesheet it makes for a page's @import rules is a
+constructable stylesheet, not a `<style>` element in a scratch document, so a
+Content-Security-Policy without 'unsafe-inline' does not block it (`build.mjs`).
 
 ```
 The MIT License (MIT)

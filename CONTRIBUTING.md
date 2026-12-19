@@ -14,16 +14,27 @@ exactly the last one. Projects install a release tag
   against Vite 8) and `npm run check` (the changelog). CI runs both on Node 20
   and 22, and the plugin's tests again against Vite 6 and 7
   (`DEVNOTES_VITE=vite6 npm run test:vite`).
-- A change to the widget, the plugin or the CLI also runs the browser suite:
-  `npx --no -- playwright install chromium` once, then `npm run test:browser`
-  (Playwright against the fixture game in `test/fixture/game`, Chromium drawing
-  WebGL in software). CI runs it too.
+- A change to the widget, the plugin, the handlers or the CLI also runs the
+  browser suite: `npx --no -- playwright install chromium firefox webkit` once,
+  then `npm run test:browser` (Playwright against the fixture pages in
+  `test/fixture`: every spec in Chromium, drawing WebGL in software, and the
+  picture specs in Firefox and WebKit too; `--project=chromium` runs one
+  browser). A browser with no WebGL headless on the machine skips the picture
+  tests and says why; that is never fixed by loosening an assertion. CI runs all
+  three.
+- A change to the note endpoint's checks goes in `makeNoteKeeper`
+  (`src/node/handler.js`), which both the Connect handler and the fetch-style
+  one (`src/node/fetch.js`) use; `test/unit/fetch.test.js` runs the same
+  refusals through both.
 - A change under `src/widget/` (or to anything the widget imports) needs
   `npm run build`, and the rebuilt `dist/` committed with it: projects install
   the package from a git tag and never build it. CI fails when `dist/` is not
   what the build makes.
 - The package has no runtime dependencies, and stays that way: the Node side is
   plain ESM, and anything the browser widget needs is bundled into `dist/`.
+  The one change made to a bundled library (modern-screenshot, for a strict
+  Content-Security-Policy) is made in `build.mjs`, which refuses to build if the
+  code it changes is not found exactly once.
   Development dependencies are pinned exactly where a different version would
   change what is built (esbuild).
 - A bug fix comes with the test that would have caught it. A change to what the

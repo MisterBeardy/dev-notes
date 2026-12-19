@@ -111,9 +111,13 @@ export function swapIn(shots, getStyle = (el) => globalThis.getComputedStyle(el)
                 copy.setAttribute('id', id);
                 undo.push(() => copy.removeAttribute('id'));
             }
+            // Through the CSSOM (style.cssText), never setAttribute('style'): a page whose Content-Security-Policy has
+            // no 'unsafe-inline' in style-src refuses a style attribute set from script, but not the CSSOM. Put back
+            // the same way, the attribute comes back as the browser writes it (`width: 10px;` for `width:10px`):
+            // the same declarations, not always the same characters. No attribute at all comes back as none.
             const style = canvas.getAttribute('style');
-            canvas.setAttribute('style', pinned);
-            undo.push(() => (style === null ? canvas.removeAttribute('style') : canvas.setAttribute('style', style)));
+            canvas.style.cssText = pinned;
+            undo.push(() => { if (style === null) canvas.removeAttribute('style'); else canvas.style.cssText = style; });
         }
     } catch (e) {
         restore();

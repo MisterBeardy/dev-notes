@@ -1,5 +1,7 @@
 // The note endpoint, as a Connect-style handler `(req, res, next)`: what the Vite plugin mounts in front of Vite's
-// own middleware, and what a plain Node server can mount too.
+// own middleware, and what a plain Node server can mount too. The checks on a note itself live in makeNoteKeeper,
+// which the fetch-style handler (fetch.js, for a route handler that takes a Request) shares, so the two can never
+// take different notes.
 //
 // It answers three kinds of request and passes everything else on with next():
 // - any request whose path reaches the notes folder (decoded, case-insensitive, through /@fs/ too): 404, so a note
@@ -112,14 +114,20 @@ export function hostAllowed(hostname, allowedHosts = []) {
  * header) and Host.
  */
 export function sameOriginRequest(req) {
-    const site = req.headers['sec-fetch-site'];
-    if (site !== undefined && site !== 'same-origin') return false;
-    const origin = req.headers.origin;
+    return sameOrigin({
+        site: req.headers['sec-fetch-site'], origin: req.headers.origin, host: hostHeader(req),
+        scheme: req.socket?.encrypted ? 'https' : 'http',
+    });
+}
+
+/** The same test from its parts: `site` (Sec-Fetch-Site or undefined), `origin`, `host` (the Host header) and `scheme`. */
+export function sameOrigin({ site, origin, host: named, scheme }) {
+    if (site !== undefined && site !== null && site !== 'same-origin') return false;
     if (typeof origin !== 'string' || !origin || origin === 'null') return false;
-    const named = hostHeader(req);
+    if (scheme !== 'http' && scheme !== 'https') return false;
+    if (typeof named !== 'string') return false;
     const host = parseHost(named);
     if (!host) return false;
-    const scheme = req.socket?.encrypted ? 'https' : 'http';
     let theirs;
     let ours;
     try {
@@ -209,7 +217,7 @@ function decodePath(path) {
 
 /* ---- answers ----------------------------------------------------------------------------------------------------- */
 
-const BASE_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+export const BASE_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 
 function send(res, status, body, type, extra = {}) {
     if (res.headersSent) return;
@@ -238,12 +246,16 @@ function refuseTooLarge(req, res, error) {
     if (res.writableFinished) stop(); else res.once('finish', stop);
 }
 
+/** What a body reader resolves with when the body went past the cap, or when the caller went away part-way. */
+export const TOO_LARGE = Symbol('dev-notes: too large');
+export const GONE = Symbol('dev-notes: gone');
+
 /**
- * Read the body, counting as it comes. Resolves with the bytes; or with null once it has answered 413, or when the
- * caller went away before the end (aborted, or the connection closed), so a dropped upload never leaves a request
- * waiting forever. Every listener is removed when it settles.
+ * Read the body, counting as it comes. Resolves with the bytes; or TOO_LARGE once it has gone past the cap (reading
+ * stops there), or GONE when the caller went away before the end (aborted, or the connection closed), so a dropped
+ * upload never leaves a request waiting forever. Every listener is removed when it settles.
  */
-function readBody(req, res, cap, error) {
+function readBody(req, cap) {
     return new Promise((ok, fail) => {
         const chunks = [];
         let size = 0;
@@ -261,15 +273,16 @@ function readBody(req, res, cap, error) {
         function onData(c) {
             size += c.length;
             if (size > cap) {
-                refuseTooLarge(req, res, error);
-                settle(null);
+                // HTTP/1 stops reading (the socket goes once the 413 is out); HTTP/2 drains what is on its way.
+                if (isH2(req)) req.resume(); else req.pause();
+                settle(TOO_LARGE);
                 return;
             }
             chunks.push(c);
         }
         function onEnd() { settle(Buffer.concat(chunks, size)); }
         function onError(e) { settle(null, e); }
-        function onGone() { settle(null); }
+        function onGone() { settle(GONE); }
         req.on('data', onData);
         req.once('end', onEnd);
         req.once('error', onError);
@@ -278,100 +291,101 @@ function readBody(req, res, cap, error) {
     });
 }
 
-/* ---- the handler ----------------------------------------------------------------------------------------------- */
+/* ---- one note, whatever the server ----------------------------------------------------------------------------- */
 
 /**
- * Make the handler. The notes folder is resolved once, here (resolveNotesDir: DEV_NOTES_DIR, else `dir`, else
- * `.devnotes` in `root`; refused when it is a link, the project itself, or inside `forbidDirs`), so a bad folder
- * throws now rather than at the first note.
+ * The checks on a note and the keeping of it, shared by the Connect handler and the fetch-style one. Made once per
+ * handler: it resolves the notes folder (resolveNotesDir: DEV_NOTES_DIR, else `dir`, else `.devnotes` in `root`;
+ * refused when it is a link, the project itself, or inside `forbidDirs`), so a bad folder throws now rather than at
+ * the first note, and it holds the hourly brake.
  *
- * Options: `root`, `dir`, `env`, `forbidDirs`; `allowedHosts` (more Host names, as Vite's server.allowedHosts);
- * `maxNotes` (500) and `perHour` (60); `secretPaths`, `secretQueryPaths` and `ids` (see core/rules.js);
- * `username` (null: games have no sign-in); `git` (true: read the commit and whether the tree is dirty at `root`;
- * false: neither; or a function returning `{ commit, dirty }`); `assets` (a map of `/__devnotes/<name>` to
- * `{ type, body }`, fixed at startup); `base` (the site's base path, Vite's `base`: '/' by default; the routes are
- * under it, and the notes folder is looked for with it and without it); `logger` (console).
- *
- * Returns the middleware, with `notesDir` and `limit` (the hourly brake) on it.
+ * `keep(request)` takes what it needs from a request of either kind: `header(name)` (lower-case name; a string or
+ * undefined), `scheme` ('http' or 'https', from the server, never a header), `readBody(cap)` (resolves with the bytes,
+ * TOO_LARGE or GONE) and `authorize()` (resolves true to let the note in, a Response to answer with it, anything
+ * else to refuse). Resolves with `{ status, body }` (`tooLarge: true` on a 413 for the size of the body, which the
+ * Connect handler answers by closing the connection), `{ response }` (authorize's own), or null when the caller went
+ * away.
  */
-export function createDevNotesHandler({
-    root = process.cwd(), dir = null, env = process.env, forbidDirs = [], allowedHosts = [],
+export function makeNoteKeeper({
+    root = process.cwd(), dir = null, env = process.env, forbidDirs = [],
     maxNotes = MAX_NOTES_KEPT, perHour = NOTES_PER_HOUR, secretPaths = [], secretQueryPaths = [], ids = null,
-    username = null, git = true, assets = {}, base = '/', logger = console, now = () => new Date(),
-    // For the tests: how the caller's address is read. Not part of the documented options.
-    remoteAddressOf = (req) => req.socket?.remoteAddress,
+    username = null, git = true, logger = console, now = () => new Date(),
+    // The hourly brake, when the caller keeps one across keepers (the fetch-style handler does). Not documented.
+    limit = null,
 } = {}) {
     const notesDir = resolveNotesDir({ dir, root, env, forbidDirs });
-    const basePath = normalizeBase(base);
     const where = { root: resolve(root), notesDir, realRoot: realish(resolve(root)), realNotesDir: realish(notesDir) };
     const E = noteErrors({ maxNotes, perHour });
-    const limit = makeRateLimit({ max: perHour });
+    if (!limit) limit = makeRateLimit({ max: perHour });
     const rules = { secretPaths, secretQueryPaths, ids };
-    const files = new Map();
-    for (const [name, a] of Object.entries(assets || {})) {
-        if (!name.startsWith(ROUTE_PREFIX) || name === NOTE_ROUTE || !a || typeof a.type !== 'string') continue;
-        files.set(name, { type: a.type, body: Buffer.from(a.body ?? '') });
-    }
     const readGit = typeof git === 'function' ? git : git ? () => gitState({ cwd: root }) : async () => ({ commit: null, dirty: null });
+    const answer = (status, body) => ({ status, body });
 
-    async function keepNote(req, res) {
-        if (!sameOriginRequest(req)) return json(res, 403, { error: E.crossSite });
-        if (req.headers['x-dev-notes'] !== '1') return json(res, 403, { error: E.crossSite });
-        const type = String(req.headers['content-type'] || '');
-        if (!/^multipart\/form-data\s*;.*\bboundary=/i.test(type)) return json(res, 415, { error: E.unreadable });
-
-        const declared = req.headers['content-length'];
-        if (declared !== undefined) {
-            if (!/^\d+$/.test(declared)) return json(res, 400, { error: E.unreadable });
-            if (Number(declared) > MAX_BODY_BYTES) {
-                refuseTooLarge(req, res, E.shotTooLarge);
-                return undefined;
+    async function keep({ header, scheme, readBody: read, authorize = null }) {
+        if (!sameOrigin({ site: header('sec-fetch-site'), origin: header('origin'), host: header('host'), scheme })) return answer(403, { error: E.crossSite });
+        if (header('x-dev-notes') !== '1') return answer(403, { error: E.crossSite });
+        if (typeof authorize === 'function') {
+            let verdict = false;
+            try { verdict = await authorize(); } catch (e) {
+                logger?.error?.('[dev-notes] authorize threw, so the note was refused:', e?.message || e);
+                verdict = false;
             }
+            if (typeof Response === 'function' && verdict instanceof Response) return { response: verdict };
+            if (verdict !== true) return answer(403, { error: E.notAllowed });
         }
-        const body = await readBody(req, res, MAX_BODY_BYTES, E.shotTooLarge);
-        if (!body) return undefined;
+        const type = String(header('content-type') || '');
+        if (!/^multipart\/form-data\s*;.*\bboundary=/i.test(type)) return answer(415, { error: E.unreadable });
+
+        const declared = header('content-length');
+        if (declared !== undefined && declared !== null) {
+            if (!/^\d+$/.test(declared)) return answer(400, { error: E.unreadable });
+            if (Number(declared) > MAX_BODY_BYTES) return { ...answer(413, { error: E.shotTooLarge }), tooLarge: true };
+        }
+        const body = await read(MAX_BODY_BYTES);
+        if (body === GONE || body === null || body === undefined) return null;
+        if (body === TOO_LARGE) return { ...answer(413, { error: E.shotTooLarge }), tooLarge: true };
 
         let form;
-        try { form = await new Response(body, { headers: { 'content-type': type } }).formData(); } catch { return json(res, 400, { error: E.unreadable }); }
+        try { form = await new Response(body, { headers: { 'content-type': type } }).formData(); } catch { return answer(400, { error: E.unreadable }); }
 
         const rawNote = form.get('note');
-        if (rawNote !== null && typeof rawNote !== 'string') return json(res, 400, { error: E.unreadable });
+        if (rawNote !== null && typeof rawNote !== 'string') return answer(400, { error: E.unreadable });
         const note = String(rawNote ?? '').trim();
-        if (!note) return json(res, 400, { error: E.empty });
-        if (note.length > MAX_NOTE_CHARS) return json(res, 400, { error: E.noteTooLong });
+        if (!note) return answer(400, { error: E.empty });
+        if (note.length > MAX_NOTE_CHARS) return answer(400, { error: E.noteTooLong });
 
         let raw = {};
         const ctx = form.get('context');
-        if (ctx !== null && typeof ctx !== 'string') return json(res, 400, { error: E.unreadable });
+        if (ctx !== null && typeof ctx !== 'string') return answer(400, { error: E.unreadable });
         if (ctx) {
-            if (ctx.length > MAX_CONTEXT_CHARS) return json(res, 400, { error: E.contextTooLarge });
-            try { raw = JSON.parse(ctx); } catch { return json(res, 400, { error: E.unreadable }); }
+            if (ctx.length > MAX_CONTEXT_CHARS) return answer(400, { error: E.contextTooLarge });
+            try { raw = JSON.parse(ctx); } catch { return answer(400, { error: E.unreadable }); }
         }
 
         let extra = null;
         const ex = form.get('extra');
-        if (ex !== null && typeof ex !== 'string') return json(res, 400, { error: E.unreadable });
+        if (ex !== null && typeof ex !== 'string') return answer(400, { error: E.unreadable });
         if (ex) {
-            if (ex.length > MAX_EXTRA_CHARS) return json(res, 400, { error: E.extraTooLarge });
+            if (ex.length > MAX_EXTRA_CHARS) return answer(400, { error: E.extraTooLarge });
             let parsed;
-            try { parsed = JSON.parse(ex); } catch { return json(res, 400, { error: E.unreadable }); }
+            try { parsed = JSON.parse(ex); } catch { return answer(400, { error: E.unreadable }); }
             extra = cleanExtra(parsed, rules);
         }
 
         let png = null;
         const shot = form.get('screenshot');
-        if (typeof shot === 'string' && shot) return json(res, 400, { error: E.notPng });
+        if (typeof shot === 'string' && shot) return answer(400, { error: E.notPng });
         if (shot && typeof shot === 'object' && typeof shot.arrayBuffer === 'function') {
             // Measured on the bytes as well as the declared size: a part's `size` is the browser's word for it.
-            if (shot.size > MAX_SHOT_BYTES) return json(res, 413, { error: E.shotTooLarge });
+            if (shot.size > MAX_SHOT_BYTES) return answer(413, { error: E.shotTooLarge });
             png = new Uint8Array(await shot.arrayBuffer());
-            if (png.length > MAX_SHOT_BYTES) return json(res, 413, { error: E.shotTooLarge });
+            if (png.length > MAX_SHOT_BYTES) return answer(413, { error: E.shotTooLarge });
             if (!png.length) png = null;
-            else if (!isPng(png)) return json(res, 400, { error: E.notPng });
+            else if (!isPng(png)) return answer(400, { error: E.notPng });
         }
 
         // Counted only once a note is whole, so a refused one does not use up the hour.
-        if (!limit.take()) return json(res, 429, { error: E.tooMany });
+        if (!limit.take()) return answer(429, { error: E.tooMany });
 
         let state = { commit: null, dirty: null };
         try { state = { ...state, ...(await readGit()) }; } catch { /* no git: the note says so with null */ }
@@ -390,12 +404,75 @@ export function createDevNotesHandler({
                 now: now(),
                 maxNotes,
             });
-            return json(res, 200, { ok: true, name, screenshot: !!doc.screenshot });
+            return answer(200, { ok: true, name, screenshot: !!doc.screenshot });
         } catch (e) {
-            if (e?.folderFull) return json(res, 507, { error: E.folderFull });
+            if (e?.folderFull) return answer(507, { error: E.folderFull });
             logger?.error?.('[dev-notes] could not keep a note:', e?.message || e);
-            return json(res, 500, { error: E.notSaved });
+            return answer(500, { error: E.notSaved });
         }
+    }
+
+    return { notesDir, where, limit, E, keep };
+}
+
+/* ---- the handler ----------------------------------------------------------------------------------------------- */
+
+/**
+ * Make the handler (the notes folder is resolved here, see makeNoteKeeper).
+ *
+ * Options: `root`, `dir`, `env`, `forbidDirs`; `allowedHosts` (more Host names, as Vite's server.allowedHosts);
+ * `maxNotes` (500) and `perHour` (60); `secretPaths`, `secretQueryPaths` and `ids` (see core/rules.js);
+ * `username` (null: games have no sign-in); `git` (true: read the commit and whether the tree is dirty at `root`;
+ * false: neither; or a function returning `{ commit, dirty }`); `authorize` (`(req) => true` to let a note in, after
+ * the origin checks and before the body is read, so it must not read the body; a Response is written out as it is;
+ * anything else refuses it with 403; left out, every note that passes is taken);
+ * `assets` (a map of `/__devnotes/<name>` to `{ type, body }`, fixed at startup); `base` (the site's base path,
+ * Vite's `base`: '/' by default; the routes are under it, and the notes folder is looked for with it and without
+ * it); `logger` (console).
+ *
+ * Returns the middleware, with `notesDir` and `limit` (the hourly brake) on it.
+ */
+export function createDevNotesHandler({
+    allowedHosts = [], assets = {}, base = '/', authorize = null,
+    // For the tests: how the caller's address is read. Not part of the documented options.
+    remoteAddressOf = (req) => req.socket?.remoteAddress,
+    ...options
+} = {}) {
+    const keeper = makeNoteKeeper(options);
+    const { notesDir, where, limit, E } = keeper;
+    const logger = options.logger === undefined ? console : options.logger;
+    const basePath = normalizeBase(base);
+    const files = new Map();
+    for (const [name, a] of Object.entries(assets || {})) {
+        if (!name.startsWith(ROUTE_PREFIX) || name === NOTE_ROUTE || !a || typeof a.type !== 'string') continue;
+        files.set(name, { type: a.type, body: Buffer.from(a.body ?? '') });
+    }
+
+    async function keepNote(req, res) {
+        const header = (name) => { const v = req.headers[name]; return Array.isArray(v) ? v.join(', ') : v; };
+        const result = await keeper.keep({
+            header: (name) => (name === 'host' ? hostHeader(req) ?? undefined : header(name)),
+            scheme: req.socket?.encrypted ? 'https' : 'http',
+            readBody: (cap) => readBody(req, cap),
+            authorize: typeof authorize === 'function' ? () => authorize(req) : null,
+        });
+        if (!result) return undefined;
+        if (result.response) {
+            // The app's own answer, written out as it is (the same as the fetch-style handler answers).
+            const r = result.response;
+            const body = Buffer.from(await r.arrayBuffer());
+            if (res.headersSent) return undefined;
+            const headers = { ...BASE_HEADERS };
+            for (const [k, v] of r.headers) if (k !== 'set-cookie') headers[k] = v;
+            // Every Set-Cookie on its own line: Headers joins them into one when iterated in older runtimes.
+            const cookies = typeof r.headers.getSetCookie === 'function' ? r.headers.getSetCookie() : (r.headers.get('set-cookie') ? [r.headers.get('set-cookie')] : []);
+            if (cookies.length) headers['Set-Cookie'] = cookies;
+            headers['Content-Length'] = body.length;
+            res.writeHead(r.status, headers);
+            return res.end(body);
+        }
+        if (result.tooLarge) return refuseTooLarge(req, res, result.body.error);
+        return json(res, result.status, result.body);
     }
 
     function handler(req, res, next) {

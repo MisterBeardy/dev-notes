@@ -205,8 +205,10 @@ export function buildGuardPlugin() {
                 }
                 if (hits.length) {
                     this.error(`[dev-notes] this build carries the dev-notes widget, which must never ship:\n  ${hits.join('\n  ')}\n`
-                        + 'Import attach only from \'@misterbeardy/dev-notes/attach\' (the build swaps it for a no-op), and nothing else from the package; '
-                        + 'a worker that imports it needs `worker: { plugins: () => [devNotes()] }` in vite.config.');
+                        + 'Import attach only from \'@misterbeardy/dev-notes/attach\' (the build swaps it for a no-op); '
+                        + 'import \'@misterbeardy/dev-notes/widget\' only with a dynamic import behind `if (import.meta.env.DEV)`, '
+                        + 'and nothing else from the package; '
+                        + 'a worker that imports attach needs `worker: { plugins: () => [devNotes()] }` in vite.config.');
                 }
             },
         },

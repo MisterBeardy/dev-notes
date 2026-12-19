@@ -124,3 +124,14 @@ export const near = (got, want, tol = 40) => got[3] >= 250 && want.every((v, i) 
 export const COLOURS = Object.freeze({
     red: [255, 0, 0], blue: [0, 0, 255], green: [0, 255, 0], sand: [230, 220, 180], hud: [0, 200, 0], dark: [16, 16, 16], over: [200, 0, 200],
 });
+
+/**
+ * Skip the test, saying why, when this browser has no WebGL here (some headless builds on some machines have none).
+ * Every test that draws the scene needs it; none is made to pass without it.
+ */
+export async function needWebGL(test, page, browserName) {
+    const gl = await page.evaluate(() => {
+        try { return !!document.createElement('canvas').getContext('webgl'); } catch { return false; }
+    });
+    test.skip(!gl, `${browserName} has no WebGL headless on this machine, so the 3D picture cannot be checked here`);
+}
