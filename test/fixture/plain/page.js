@@ -7,6 +7,7 @@
 //   ?shortcut=off  mount({ shortcut: false }); ?shortcut=f2: mount({ shortcut: (e) => e.code === 'F2' })
 //   ?csrf=0        the page sends no X-CSRF header, so the app's authorize() refuses the note
 //   ?button=0      no corner button
+//   ?placeholder=, ?accent=, ?accentText=, ?corner=, ?toast=: passed to mount() as they are
 //   ?endpoint=302  notes go to an endpoint that redirects to /login, as an app does for a signed-out session (or 307)
 import * as THREE from '/three/three.module.js';
 import { mount } from '/widget.js';
@@ -38,6 +39,7 @@ const start = () => mount({
     button: q.get('button') !== '0',
     shortcut,
     headers: q.get('csrf') === '0' ? {} : { 'X-CSRF': 'tok' },
+    ...Object.fromEntries(['placeholder', 'accent', 'accentText', 'corner', 'toast'].filter((k) => q.has(k)).map((k) => [k, q.get(k)])),
 });
 window.devNotesApi = start();
 // Attached once. A remount (below) does not attach again: the widget keeps what was attached across unmount().

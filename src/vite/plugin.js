@@ -19,7 +19,7 @@
 // Options: `dir` (the notes folder, `.devnotes`; DEV_NOTES_DIR wins), `modes` (['development']), `button` (true: the
 // small Note button in the corner), `gitignore` (true), `maxNotes` (500), `perHour` (60), `secretPaths`,
 // `secretQueryPaths` and `ids` (what is taken out of an address, and the ids a page is about: core/rules.js),
-// `username` (null).
+// `username` (null), and the box's look as mount() takes it: `corner`, `toast`, `placeholder`, `accent`, `accentText`.
 //
 // Nothing here imports Vite: the plugin is plain objects, so it works with Vite 6, 7 and 8.
 
@@ -116,6 +116,9 @@ export function servePlugin(options = {}) {
             const browserConfig = {
                 endpoint: `${base}${NOTE_ROUTE.slice(1)}`,
                 button: options.button !== false,
+                // The box's look, as the widget's mount() takes it (strings only; the widget checks each).
+                ...Object.fromEntries(['corner', 'toast', 'placeholder', 'accent', 'accentText']
+                    .filter((k) => typeof options[k] === 'string').map((k) => [k, options[k]])),
                 secretPaths: options.secretPaths || [],
                 secretQueryPaths: options.secretQueryPaths || [],
                 maxNotes: options.maxNotes,

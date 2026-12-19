@@ -1,9 +1,9 @@
 # @misterbeardy/dev-notes
 
 Alt+N dev notes for web games. While you play the game under `vite`, press
-**Alt+N** (or the small **Note** button in the bottom-left corner): the widget
-takes a picture of the window, the 3D scene included, then opens a box for one
-line about what is wrong. The note, the picture and a little context (the
+**Alt+N** (or the small **Note** button, in the bottom-left corner unless you
+choose another): the widget takes a picture of the window, the 3D scene
+included, then opens a box for one line about what is wrong. The note, the picture and a little context (the
 page's address, the window size, the last console errors, the commit) are kept
 as two files in the project's `.devnotes/` folder, which git ignores. Later,
 `/notes` in Claude Code works through them one at a time.
@@ -83,6 +83,7 @@ from the registry if this one is not installed.
 | `dir` | `'.devnotes'` | The notes folder, relative to the project. `DEV_NOTES_DIR` in the environment wins. Give the CLI the same one (`"dir"` in `dev-notes.config.json`, or `DEV_NOTES_DIR`). |
 | `modes` | `['development']` | The Vite modes it runs in. It never runs for `vite build`, `vite preview`, or Vitest (mode `test`). |
 | `button` | `true` | Show the small Note button. `false` leaves only Alt+N. |
+| `corner`, `toast`, `placeholder`, `accent`, `accentText` | | The box's place, wording and colour, as `mount()` takes them ([The box's look](#the-boxs-look)). |
 | `gitignore` | `true` | Add the notes folder to `.gitignore` once, when `vite` starts. |
 | `maxNotes` | `500` | Notes the folder may hold before new ones are refused (nothing is ever deleted to make room). |
 | `perHour` | `60` | Notes per hour, a brake on a stuck key or a runaway script. |
@@ -235,6 +236,30 @@ included, until the next `mount()`.
 | `headers` | `{}` | More headers for the note request, such as a CSRF token the server's `authorize` checks. `Content-Type`, `Content-Length`, `Origin`, `Cookie`, `Host` and `X-Dev-Notes` are never replaced. |
 | `nonce` | none | For the one `<style>` element, only in a browser without constructable stylesheets (below). |
 | `secretPaths`, `secretQueryPaths` | `[]` | As the plugin's: what is taken out of the page's address before it is sent. |
+| `corner` | `'bottom-left'` | The corner the Note button sits in: `'bottom-left'`, `'bottom-right'`, `'top-left'` or `'top-right'`. Next.js puts its dev-tools badge bottom left by default, so give a Next.js app another corner (or move the badge with `devIndicators.position`). |
+| `toast` | `'top'` | Where "Note kept." shows for four seconds after a send: `'top'`, centred at the top of the window, clear of every corner, or `'corner'`, in the button's place (where it was before this option existed). |
+| `placeholder` | `"What's wrong here, or what should change?"` | The box's sample text. `''` for none. One line, at most 200 characters. |
+| `accent` | the page's `--dev-notes-accent`, else orange | The box's accent colour (the Send button, the focus rings), any CSS colour: `'#2563eb'`, `'oklch(0.6 0.15 250)'`, `'var(--brand)'`. A value that is not a colour, or that contains `;`, braces, angle brackets or a backslash, is ignored. A value with `var()` in it is taken as given. |
+| `accentText` | the page's `--dev-notes-on-accent`, else near-black | The text on the accent (the Send button's label). Set it with a dark `accent`. |
+
+#### The box's look
+
+Every colour of the box is a custom property on the widget's own elements
+(`--dn-bg`, `--dn-surface`, `--dn-text`, `--dn-accent` and the rest, in
+`src/widget/style.js`). The accent can follow the app without an option: set
+`--dev-notes-accent` (and `--dev-notes-on-accent`, the text on it) on `:root`
+`<body>` or any ancestor, and the widget takes it.
+
+```css
+:root { --dev-notes-accent: var(--accent); --dev-notes-on-accent: var(--on-accent); }
+```
+
+The `accent` and `accentText` options win over the property. Only the options
+are checked; the page property is not. An invalid `--dev-notes-accent` (one
+that is not a colour) can leave the Send button with no background colour.
+The options are set through the CSSOM, never written into CSS text; the page
+property is plain `var()` in the widget's stylesheet. Both work under a strict
+`style-src`. With neither, the box keeps the orange it always had.
 
 For the 3D scene, the widget's `attach` works as in
 [Three.js](#threejs-the-3d-scene-in-the-picture). Load it the same way, behind

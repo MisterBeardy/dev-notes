@@ -10,6 +10,40 @@ under its version (see `CONTRIBUTING.md`).
 
 ## [Unreleased]
 
+### Added
+
+- `mount()` options for the box's look (#7), all optional, the Vite plugin
+  passing the same names through: `placeholder` (the box's sample text, `''`
+  for none), `accent` and `accentText` (the Send button and focus rings, any
+  CSS colour; a value that is not a colour, or that contains `;`, braces,
+  angle brackets or a backslash, is ignored; a value with `var()` in it is
+  taken as given),
+  `corner` (where the Note button sits: `'bottom-left'`, the default,
+  `'bottom-right'`, `'top-left'`, `'top-right'`) and `toast` (where "Note
+  kept." shows: `'top'` or `'corner'`).
+- The accent also follows the page's own `--dev-notes-accent` and
+  `--dev-notes-on-accent` custom properties, set on `:root` or any ancestor,
+  with no option. That property is not checked: a value that is not a colour
+  can leave the Send button with no background. The `accent` and
+  `accentText` options are set through the CSSOM; the page property is plain
+  `var()` in the widget's stylesheet. Both work under a strict `style-src`.
+
+### Changed
+
+- The box's sample text is "What's wrong here, or what should change?", for
+  any page, in place of "The cube clips through the wall here" (#7).
+- "Note kept." shows centred at the top of the window, clear of every corner,
+  instead of in the Note button's place in the bottom-left corner, where a
+  Next.js app's dev-tools badge covered it (#7). The button stays where it is
+  while the line shows. `toast: 'corner'` puts it back.
+
+### Upgrading
+
+- Nothing to change. A page that wants the old look sets
+  `placeholder: 'The cube clips through the wall here'` and `toast: 'corner'`.
+  A Next.js app whose dev-tools badge sits bottom left (the default) gives the
+  button another corner: `corner: 'bottom-right'`.
+
 ## [0.3.0] — 2026-12-19
 
 Install: `npm install -D github:MisterBeardy/dev-notes#v0.3.0`

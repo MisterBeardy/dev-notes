@@ -8,7 +8,7 @@
 // one <style> element (given `nonce` when the page passes one). The picture needs `img-src data: blob:` and the note
 // `connect-src` to reach the endpoint (README, "A strict Content-Security-Policy").
 //
-// Alt+N (or the small Note button, bottom left) takes a picture of the window FIRST, then opens a box to write one
+// Alt+N (or the small Note button, bottom left unless `corner` says otherwise) takes a picture of the window FIRST, then opens a box to write one
 // line about it. Enter sends, Shift+Enter is a new line, Esc closes. Send keeps the note, the picture and the page's
 // context in the server's notes folder (POST /__devnotes/note, or the page's own endpoint). An answer that is a
 // redirect (a signed-out session sent to a login page) is not followed: the box says so and keeps the text.
@@ -35,6 +35,43 @@ const SIGNED_OUT = 'The note was not kept: you may be signed out. Sign in again,
 /** Headers a page may not set on the note request: the browser's own, and the one that marks it as ours. */
 const FIXED_HEADERS = new Set(['content-type', 'content-length', 'x-dev-notes', 'host', 'origin', 'cookie']);
 
+/** The box's sample text when the page gives none: worded for any page, not only a game. */
+export const DEFAULT_PLACEHOLDER = "What's wrong here, or what should change?";
+/** The corners the Note button can sit in. */
+export const CORNERS = ['bottom-left', 'bottom-right', 'top-left', 'top-right'];
+
+/** The box's sample text: the page's own string (an empty one for none, cut to 200 characters), else the default. */
+export function placeholderText(placeholder) {
+    if (typeof placeholder !== 'string') return DEFAULT_PLACEHOLDER;
+    return placeholder.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200);
+}
+
+/** The corner the Note button sits in: one of CORNERS, else 'bottom-left' (where it always was). */
+export function cornerOf(corner) {
+    return CORNERS.includes(corner) ? corner : 'bottom-left';
+}
+
+/** Where "Note kept." shows: 'corner' (in the button's place, as before this option) or 'top' (the top of the window). */
+export function toastPlace(toast) {
+    return toast === 'corner' ? 'corner' : 'top';
+}
+
+/**
+ * A colour the page asked for (`accent`, `accentText`), or null for none. A string of at most 100 characters with no
+ * `;`, braces or angle brackets, that the browser takes as a colour where it can say (CSS.supports): `#2563eb`,
+ * `rgb(…)`, `oklch(…)`, `var(--brand)` (CSS.supports passes anything with var() in it, so that is taken as given). It
+ * is set as a property value through the CSSOM, never written into CSS text.
+ */
+export function colourValue(value, supports = globalThis.CSS?.supports?.bind(globalThis.CSS)) {
+    if (typeof value !== 'string') return null;
+    const v = value.trim();
+    if (!v || v.length > 100 || /[;{}<>\\]/.test(v)) return null;
+    if (typeof supports === 'function') {
+        try { if (!supports('color', v)) return null; } catch { return null; }
+    }
+    return v;
+}
+
 /** The extra headers a page asked for, as a plain object of strings; anything else is dropped. */
 export function extraHeaders(headers) {
     const out = {};
@@ -58,13 +95,26 @@ export function shortcutTest(shortcut, fallback) {
     return fallback;
 }
 
-/** The widget's look on the page: an adopted stylesheet where the browser has them, else one <style>. */
-function addStyle(nonce) {
+/**
+ * The widget's look on the page: an adopted stylesheet where the browser has them, else one <style>. `colours` are
+ * the page's accent (`--dn-accent`, `--dn-on-accent`), set through the CSSOM on one more rule at the end of the sheet,
+ * so a value is never parsed as CSS text and no style attribute is written.
+ */
+function addStyle(nonce, colours) {
     const doc = document;
+    const paint = (sheet) => {
+        const set = Object.entries(colours).filter(([, v]) => v);
+        if (!sheet || !set.length) return;
+        try {
+            const rule = sheet.cssRules[sheet.insertRule('.dn-dock, .dn-box, .dn-toast {}', sheet.cssRules.length)];
+            for (const [name, v] of set) rule.style.setProperty(name, v);
+        } catch { /* the default accent stays */ }
+    };
     try {
         if (typeof CSSStyleSheet === 'function' && Array.isArray(doc.adoptedStyleSheets) && 'replaceSync' in CSSStyleSheet.prototype) {
             const sheet = new CSSStyleSheet();
             sheet.replaceSync(STYLE);
+            paint(sheet);
             doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
             return () => { doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((x) => x !== sheet); };
         }
@@ -73,6 +123,7 @@ function addStyle(nonce) {
     if (typeof nonce === 'string' && nonce) style.nonce = nonce;
     style.textContent = STYLE;
     doc.head.append(style);
+    paint(style.sheet);
     return () => style.remove();
 }
 
@@ -108,6 +159,11 @@ function openPanel() {
  * - `endpoint`: where notes are sent, on this page's own origin ('/__devnotes/note', Vite's route).
  * - `commit`: the commit the page was built from, kept as the note's `pageCommit` (null).
  * - `button`: show the small Note button in the corner (true).
+ * - `corner`: which corner the button sits in: 'bottom-left' (the default), 'bottom-right', 'top-left', 'top-right'.
+ * - `toast`: where "Note kept." shows: 'top' of the window (the default) or 'corner', in the button's place.
+ * - `placeholder`: the box's sample text (DEFAULT_PLACEHOLDER); '' for none.
+ * - `accent`, `accentText`: the box's accent colour and the text on it (the Send button), as CSS colours. Left out,
+ *   `--dev-notes-accent` / `--dev-notes-on-accent` on the page, else the package's orange.
  * - `shortcut`: true for Alt+N, false for none (the button only), or `(keydownEvent) => boolean`.
  * - `headers`: more headers for the note request, such as a CSRF token the app's `authorize` checks. Content-Type,
  *   Content-Length, Origin, Cookie, Host and X-Dev-Notes are the browser's or the widget's and are never replaced.
@@ -154,20 +210,22 @@ export function mount(config = {}) {
     window.addEventListener('unhandledrejection', onRejection);
 
     // ---- the page's parts ----
-    const removeStyle = addStyle(config.nonce);
+    const removeStyle = addStyle(config.nonce, { '--dn-accent': colourValue(config.accent), '--dn-on-accent': colourValue(config.accentText) });
+    const corner = cornerOf(config.corner);
+    const toastAt = toastPlace(config.toast);
 
-    const dock = el('div', { className: 'dn-dock', 'data-dev-notes': true });
+    const dock = el('div', { className: corner === 'bottom-left' ? 'dn-dock' : `dn-dock dn-at-${corner}`, 'data-dev-notes': true });
     const noteButton = el('button', {
         type: 'button', className: 'dn-btn', 'aria-keyshortcuts': altN ? 'Alt+N' : null, title: `Write a dev note about this screen${altN ? ' (Alt+N)' : ''}`, text: 'Note',
     });
-    const sentLine = el('p', { className: 'dn-sent', role: 'status', text: 'Note kept.' });
+    const sentLine = el('p', { className: toastAt === 'top' ? 'dn-sent dn-toast' : 'dn-sent', role: 'status', 'data-dev-notes': true, text: 'Note kept.' });
     if (config.button !== false) dock.append(noteButton);
     for (const t of STOPPED_EVENTS) dock.addEventListener(t, (e) => e.stopPropagation());
     document.body.append(dock);
 
     const where = el('span', { className: 'dn-where' });
     const picture = el('div');
-    const area = el('textarea', { id: 'dn-text', className: 'dn-text', rows: 3, maxlength: MAX_NOTE_CHARS, placeholder: 'The cube clips through the wall here' });
+    const area = el('textarea', { id: 'dn-text', className: 'dn-text', rows: 3, maxlength: MAX_NOTE_CHARS, placeholder: placeholderText(config.placeholder) || null });
     const hint = el('p', { className: 'dn-hint' });
     const errorLineEl = el('p', { className: 'dn-error', role: 'alert' });
     const withoutButton = el('button', { type: 'button', className: 'dn-btn', text: 'Send without the picture' });
@@ -367,8 +425,8 @@ export function mount(config = {}) {
         giveFocusBack();
         render();
         callAll('onClose');
-        noteButton.remove();
-        dock.append(sentLine);
+        if (toastAt === 'top') document.body.append(sentLine);
+        else { noteButton.remove(); dock.append(sentLine); }
         sentTimer = setTimeout(() => {
             sentLine.remove();
             if (config.button !== false && !noteButton.isConnected) dock.append(noteButton);
@@ -440,6 +498,7 @@ export function mount(config = {}) {
         if (box.open) box.close();
         box.remove();
         dock.remove();
+        sentLine.remove();
         removeStyle();
         if (console.error === patchedError) console.error = originalError;
         window.removeEventListener('error', onWindowError);

@@ -115,6 +115,20 @@ describe(`under vite (${VITE} ${vite.version})`, () => {
         assert.ok(w.body.includes('__devnotes_widget__'));
         assert.ok(w.body.includes('modern-screenshot'));
     });
+    test('the box\'s look (corner, toast, placeholder, accent) reaches the widget\'s config; strings only, none by default', async () => {
+        const config = (body) => JSON.parse(body.match(/^globalThis\.__devnotes_config__ = (\{.*\});$/m)[1]);
+        const plain = config((await get(s.port, '/__devnotes/keys.js')).body);
+        for (const k of ['corner', 'toast', 'placeholder', 'accent', 'accentText']) assert.equal(k in plain, false, k);
+        const s2 = await serve(p.root, { plugin: { corner: 'top-right', toast: 'corner', placeholder: 'Which tile is wrong?', accent: '#2563eb', accentText: 4 } });
+        try {
+            const c = config((await get(s2.port, '/__devnotes/keys.js')).body);
+            assert.equal(c.corner, 'top-right');
+            assert.equal(c.toast, 'corner');
+            assert.equal(c.placeholder, 'Which tile is wrong?');
+            assert.equal(c.accent, '#2563eb');
+            assert.equal('accentText' in c, false);
+        } finally { await s2.close(); }
+    });
     test('a note sent to the dev server is kept in .devnotes/, and added to .gitignore', async () => {
         const r = await postNote(s.port);
         assert.equal(r.status, 200, r.body);

@@ -2,7 +2,9 @@
 // shortcut test, and the key listener following it. mount() itself, in a real browser: test/browser/mount.spec.js.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { extraHeaders, shortcutTest, mount } from '../../src/widget/index.js';
+import {
+    extraHeaders, shortcutTest, mount, placeholderText, DEFAULT_PLACEHOLDER, cornerOf, CORNERS, toastPlace, colourValue,
+} from '../../src/widget/index.js';
 import { installKeys } from '../../src/widget/keys.js';
 import { isNoteShortcut } from '../../src/core/rules.js';
 
@@ -72,6 +74,43 @@ test('inert (after unmount): Alt+N reaches the page and nothing is remembered; a
     assert.equal(press().defaultPrevented, true);
     assert.equal(keys.pending, true);
     keys.remove();
+});
+
+describe('the box\'s look', () => {
+    test('placeholderText: the default when none is given, the page\'s own text, an empty string for none', () => {
+        assert.equal(placeholderText(undefined), DEFAULT_PLACEHOLDER);
+        assert.equal(placeholderText(42), DEFAULT_PLACEHOLDER);
+        assert.equal(placeholderText('Which tile is wrong?'), 'Which tile is wrong?');
+        assert.equal(placeholderText(''), '');
+        assert.equal(placeholderText('  two\nlines\t '), 'two lines');
+        assert.equal(placeholderText('x'.repeat(500)).length, 200);
+        assert.doesNotMatch(DEFAULT_PLACEHOLDER, /cube|wall|game/i);
+    });
+    test('cornerOf and toastPlace: the known values, else where they were (bottom left) and the top of the window', () => {
+        for (const c of CORNERS) assert.equal(cornerOf(c), c);
+        assert.equal(cornerOf(undefined), 'bottom-left');
+        assert.equal(cornerOf('middle'), 'bottom-left');
+        assert.equal(toastPlace(undefined), 'top');
+        assert.equal(toastPlace('top'), 'top');
+        assert.equal(toastPlace('corner'), 'corner');
+        assert.equal(toastPlace('left'), 'top');
+    });
+    test('colourValue: a colour the browser takes is kept; anything that could end the declaration is refused', () => {
+        const yes = () => true;
+        assert.equal(colourValue(' #2563eb ', yes), '#2563eb');
+        assert.equal(colourValue('var(--brand)', yes), 'var(--brand)');
+        assert.equal(colourValue('red; background: url(x)', yes), null);
+        assert.equal(colourValue('red } .x {', yes), null);
+        assert.equal(colourValue('</style>', yes), null);
+        assert.equal(colourValue('red\\3b', yes), null);
+        assert.equal(colourValue('', yes), null);
+        assert.equal(colourValue('x'.repeat(101), yes), null);
+        assert.equal(colourValue(0x2563eb, yes), null);
+        assert.equal(colourValue('not-a-colour', (p, v) => v !== 'not-a-colour'), null);
+        assert.equal(colourValue('red', () => { throw new Error('no'); }), null);
+        // With no CSS.supports to ask (node), the text checks alone decide.
+        assert.equal(colourValue('#123', null), '#123');
+    });
 });
 
 test('mount() off a page says what it needs instead of failing somewhere inside', () => {

@@ -2004,14 +2004,14 @@ async function takePicture({ attached = [], glCanvases = null } = {}) {
 
 // src/widget/style.js
 var STYLE = `
-.dn-dock, .dn-box {
+.dn-dock, .dn-box, .dn-toast {
   --dn-bg: #1d1f24;
   --dn-surface: #272a31;
   --dn-text: #eceef2;
   --dn-muted: #a6abb6;
   --dn-border: #3a3e47;
-  --dn-accent: #e8913a;
-  --dn-on-accent: #1d1f24;
+  --dn-accent: var(--dev-notes-accent, #e8913a);
+  --dn-on-accent: var(--dev-notes-on-accent, #1d1f24);
   --dn-danger: #ff8a80;
   --dn-radius: 8px;
   --dn-font: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -2020,7 +2020,7 @@ var STYLE = `
   color: var(--dn-text);
   box-sizing: border-box;
 }
-.dn-dock *, .dn-box * { box-sizing: border-box; font: inherit; }
+.dn-dock *, .dn-box *, .dn-toast * { box-sizing: border-box; font: inherit; }
 .dn-dock {
   position: fixed;
   left: 12px;
@@ -2028,7 +2028,19 @@ var STYLE = `
   z-index: 2147483646;
   pointer-events: none;
 }
+.dn-dock.dn-at-bottom-right { left: auto; right: 12px; }
+.dn-dock.dn-at-top-left { bottom: auto; top: 12px; }
+.dn-dock.dn-at-top-right { left: auto; right: 12px; bottom: auto; top: 12px; }
 .dn-dock > * { pointer-events: auto; }
+.dn-toast {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+  pointer-events: none;
+  z-index: 2147483646;
+}
 .dn-btn {
   appearance: none;
   border: 1px solid var(--dn-border);
@@ -2101,6 +2113,31 @@ var CONFIG = "__devnotes_config__";
 var QUEUE = "__devNotesQueue";
 var SIGNED_OUT = "The note was not kept: you may be signed out. Sign in again, then send it.";
 var FIXED_HEADERS = /* @__PURE__ */ new Set(["content-type", "content-length", "x-dev-notes", "host", "origin", "cookie"]);
+var DEFAULT_PLACEHOLDER = "What's wrong here, or what should change?";
+var CORNERS = ["bottom-left", "bottom-right", "top-left", "top-right"];
+function placeholderText(placeholder) {
+  if (typeof placeholder !== "string") return DEFAULT_PLACEHOLDER;
+  return placeholder.replace(/[\r\n\t]+/g, " ").trim().slice(0, 200);
+}
+function cornerOf(corner) {
+  return CORNERS.includes(corner) ? corner : "bottom-left";
+}
+function toastPlace(toast) {
+  return toast === "corner" ? "corner" : "top";
+}
+function colourValue(value, supports = globalThis.CSS?.supports?.bind(globalThis.CSS)) {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  if (!v || v.length > 100 || /[;{}<>\\]/.test(v)) return null;
+  if (typeof supports === "function") {
+    try {
+      if (!supports("color", v)) return null;
+    } catch {
+      return null;
+    }
+  }
+  return v;
+}
 function extraHeaders(headers) {
   const out = {};
   if (!headers || typeof headers !== "object") return out;
@@ -2120,12 +2157,22 @@ function shortcutTest(shortcut, fallback) {
   if (typeof shortcut === "function") return shortcut;
   return fallback;
 }
-function addStyle(nonce) {
+function addStyle(nonce, colours) {
   const doc = document;
+  const paint = (sheet) => {
+    const set = Object.entries(colours).filter(([, v]) => v);
+    if (!sheet || !set.length) return;
+    try {
+      const rule = sheet.cssRules[sheet.insertRule(".dn-dock, .dn-box, .dn-toast {}", sheet.cssRules.length)];
+      for (const [name, v] of set) rule.style.setProperty(name, v);
+    } catch {
+    }
+  };
   try {
     if (typeof CSSStyleSheet === "function" && Array.isArray(doc.adoptedStyleSheets) && "replaceSync" in CSSStyleSheet.prototype) {
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(STYLE);
+      paint(sheet);
       doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
       return () => {
         doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((x) => x !== sheet);
@@ -2137,6 +2184,7 @@ function addStyle(nonce) {
   if (typeof nonce === "string" && nonce) style.nonce = nonce;
   style.textContent = STYLE;
   doc.head.append(style);
+  paint(style.sheet);
   return () => style.remove();
 }
 var STOPPED_EVENTS = [
@@ -2210,8 +2258,10 @@ function mount(config = {}) {
   };
   window.addEventListener("error", onWindowError);
   window.addEventListener("unhandledrejection", onRejection);
-  const removeStyle = addStyle(config.nonce);
-  const dock = el("div", { className: "dn-dock", "data-dev-notes": true });
+  const removeStyle = addStyle(config.nonce, { "--dn-accent": colourValue(config.accent), "--dn-on-accent": colourValue(config.accentText) });
+  const corner = cornerOf(config.corner);
+  const toastAt = toastPlace(config.toast);
+  const dock = el("div", { className: corner === "bottom-left" ? "dn-dock" : `dn-dock dn-at-${corner}`, "data-dev-notes": true });
   const noteButton = el("button", {
     type: "button",
     className: "dn-btn",
@@ -2219,13 +2269,13 @@ function mount(config = {}) {
     title: `Write a dev note about this screen${altN ? " (Alt+N)" : ""}`,
     text: "Note"
   });
-  const sentLine = el("p", { className: "dn-sent", role: "status", text: "Note kept." });
+  const sentLine = el("p", { className: toastAt === "top" ? "dn-sent dn-toast" : "dn-sent", role: "status", "data-dev-notes": true, text: "Note kept." });
   if (config.button !== false) dock.append(noteButton);
   for (const t of STOPPED_EVENTS) dock.addEventListener(t, (e) => e.stopPropagation());
   document.body.append(dock);
   const where = el("span", { className: "dn-where" });
   const picture = el("div");
-  const area = el("textarea", { id: "dn-text", className: "dn-text", rows: 3, maxlength: MAX_NOTE_CHARS, placeholder: "The cube clips through the wall here" });
+  const area = el("textarea", { id: "dn-text", className: "dn-text", rows: 3, maxlength: MAX_NOTE_CHARS, placeholder: placeholderText(config.placeholder) || null });
   const hint = el("p", { className: "dn-hint" });
   const errorLineEl = el("p", { className: "dn-error", role: "alert" });
   const withoutButton = el("button", { type: "button", className: "dn-btn", text: "Send without the picture" });
@@ -2446,8 +2496,11 @@ function mount(config = {}) {
     giveFocusBack();
     render();
     callAll("onClose");
-    noteButton.remove();
-    dock.append(sentLine);
+    if (toastAt === "top") document.body.append(sentLine);
+    else {
+      noteButton.remove();
+      dock.append(sentLine);
+    }
     sentTimer = setTimeout(() => {
       sentLine.remove();
       if (config.button !== false && !noteButton.isConnected) dock.append(noteButton);
@@ -2532,6 +2585,7 @@ function mount(config = {}) {
     if (box.open) box.close();
     box.remove();
     dock.remove();
+    sentLine.remove();
     removeStyle();
     if (console.error === patchedError) console.error = originalError;
     window.removeEventListener("error", onWindowError);
@@ -2570,8 +2624,14 @@ if (typeof window !== "undefined" && globalThis[CONFIG] && !globalThis[SENTINEL]
   else document.addEventListener("DOMContentLoaded", go, { once: true });
 }
 export {
+  CORNERS,
+  DEFAULT_PLACEHOLDER,
   SENTINEL,
+  colourValue,
+  cornerOf,
   extraHeaders,
   mount,
-  shortcutTest
+  placeholderText,
+  shortcutTest,
+  toastPlace
 };

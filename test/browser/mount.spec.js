@@ -176,6 +176,113 @@ test.describe('the keyboard and the options', () => {
     });
 });
 
+// The box's wording, colour and places: placeholder, accent (the option, and the page's custom property), corner and
+// where "Note kept." shows. No WebGL needed.
+test.describe('the box\'s look', () => {
+    const ORANGE = 'rgb(232, 145, 58)';
+    async function keep(page, text) {
+        await page.keyboard.press('Alt+KeyN');
+        await sendFromBox(page, text);
+        await expect(page.getByText('Note kept.')).toBeVisible();
+        return page.getByText('Note kept.').boundingBox();
+    }
+
+    test('by default: a placeholder for any page, the orange accent, the button bottom left, "Note kept." at the top', async ({ page }) => {
+        await open(page);
+        const button = await page.locator('.dn-dock .dn-btn').boundingBox();
+        expect(button.x).toBeLessThan(40);
+        expect(button.y + button.height).toBeGreaterThan(560);
+        await page.keyboard.press('Alt+KeyN');
+        await expect(page.locator('#dn-text')).toHaveAttribute('placeholder', "What's wrong here, or what should change?");
+        await expect(page.locator('dialog.dn-box .dn-btn-primary')).toHaveCSS('background-color', ORANGE);
+        await page.keyboard.press('Escape');
+        const kept = await keep(page, 'the default look');
+        // Clear of every corner: at the top, across the middle (800px window).
+        expect(kept.y).toBeLessThan(40);
+        expect(Math.abs(kept.x + kept.width / 2 - 400)).toBeLessThan(2);
+        // The button stays where it was while the line shows.
+        await expect(page.locator('.dn-dock .dn-btn')).toBeVisible();
+    });
+    test('the options: the page\'s placeholder, its accent and the text on it, the button top right, the line in its corner', async ({ page }) => {
+        await open(page, `?placeholder=${encodeURIComponent('Which tile is wrong?')}&accent=${encodeURIComponent('#2563eb')}&accentText=white&corner=top-right&toast=corner`);
+        const button = await page.locator('.dn-dock .dn-btn').boundingBox();
+        expect(button.x + button.width).toBeGreaterThan(760);
+        expect(button.y).toBeLessThan(40);
+        await page.keyboard.press('Alt+KeyN');
+        await expect(page.locator('#dn-text')).toHaveAttribute('placeholder', 'Which tile is wrong?');
+        const send = page.locator('dialog.dn-box .dn-btn-primary');
+        await expect(send).toHaveCSS('background-color', 'rgb(37, 99, 235)');
+        await expect(send).toHaveCSS('color', 'rgb(255, 255, 255)');
+        await page.keyboard.press('Escape');
+        const kept = await keep(page, 'the options');
+        await expect(page.locator('.dn-dock .dn-sent')).toHaveText('Note kept.');
+        expect(kept.x + kept.width).toBeGreaterThan(760);
+        expect(kept.y).toBeLessThan(40);
+        // In the button's place, as it always was in the corner.
+        await expect(page.locator('.dn-dock .dn-btn')).toHaveCount(0);
+    });
+    test('an empty placeholder shows none; a value that is not a colour leaves the orange', async ({ page }) => {
+        await open(page, `?placeholder=&accent=${encodeURIComponent('red; background: url(/x)')}&corner=middle`);
+        await page.keyboard.press('Alt+KeyN');
+        await expect(page.locator('#dn-text')).not.toHaveAttribute('placeholder', /.*/);
+        await expect(page.locator('dialog.dn-box .dn-btn-primary')).toHaveCSS('background-color', ORANGE);
+        await page.keyboard.press('Escape');
+        const button = await page.locator('.dn-dock .dn-btn').boundingBox();
+        expect(button.x).toBeLessThan(40);
+    });
+    test('a plain word that is not a colour is refused by the browser\'s own CSS.supports, and the orange stays', async ({ page }) => {
+        await open(page, '?accent=notacolour&accentText=alsonot');
+        expect(await page.evaluate(() => CSS.supports('color', 'notacolour'))).toBe(false);
+        await page.keyboard.press('Alt+KeyN');
+        const send = page.locator('dialog.dn-box .dn-btn-primary');
+        await expect(send).toHaveCSS('background-color', ORANGE);
+        await expect(send).toHaveCSS('color', 'rgb(29, 31, 36)');
+    });
+    test('"Note kept." at the top takes no clicks: what is under it gets them, and no event comes from the line itself', async ({ page }) => {
+        await open(page);
+        const kept = await keep(page, 'clicks pass through');
+        // The page's own control, under the line (an adopted sheet: the page's policy allows no inline style).
+        await page.evaluate(({ x, y, w, h }) => {
+            const s = new CSSStyleSheet();
+            s.replaceSync(`#under { position: fixed; left: ${x}px; top: ${y}px; width: ${w}px; height: ${h}px; }`);
+            document.adoptedStyleSheets = [s, ...document.adoptedStyleSheets];
+            const b = document.createElement('button');
+            b.id = 'under';
+            window.underClicks = 0;
+            b.addEventListener('click', () => { window.underClicks++; });
+            document.body.prepend(b);
+            window.fromToast = [];
+            for (const t of ['pointerdown', 'mousedown', 'click']) {
+                window.addEventListener(t, (e) => { if (e.target.closest?.('.dn-toast')) window.fromToast.push(t); });
+            }
+        }, { x: kept.x - 10, y: kept.y - 5, w: kept.width + 20, h: kept.height + 10 });
+        await expect(page.locator('.dn-toast')).toHaveCSS('pointer-events', 'none');
+        await page.mouse.click(kept.x + kept.width / 2, kept.y + kept.height / 2);
+        expect(await page.evaluate(() => window.underClicks)).toBe(1);
+        expect(await page.evaluate(() => window.fromToast)).toEqual([]);
+    });
+    test('--dev-notes-accent on the page\'s :root is followed with no option, and the accent option wins over it', async ({ page }) => {
+        // An adopted sheet: the page's policy allows no inline <style>, and the property may come from any of its sheets.
+        const theme = () => page.evaluate(() => {
+            const s = new CSSStyleSheet();
+            s.replaceSync(':root { --dev-notes-accent: rgb(10, 120, 60); --dev-notes-on-accent: rgb(250, 250, 250); }');
+            document.adoptedStyleSheets = [s, ...document.adoptedStyleSheets];
+        });
+        await open(page);
+        await theme();
+        await page.keyboard.press('Alt+KeyN');
+        const send = page.locator('dialog.dn-box .dn-btn-primary');
+        await expect(send).toHaveCSS('background-color', 'rgb(10, 120, 60)');
+        await expect(send).toHaveCSS('color', 'rgb(250, 250, 250)');
+        await page.keyboard.press('Escape');
+
+        await open(page, `?accent=${encodeURIComponent('#2563eb')}`);
+        await theme();
+        await page.keyboard.press('Alt+KeyN');
+        await expect(send).toHaveCSS('background-color', 'rgb(37, 99, 235)');
+    });
+});
+
 // A page under a policy like a Next.js app's: `script-src 'nonce-x' 'strict-dynamic'; frame-src 'none'; img-src 'self'
 // data: blob:`, the widget loaded by a dynamic import() from the one nonce'd module script. No WebGL needed: the page
 // has no scene, and the picture is of the page itself.

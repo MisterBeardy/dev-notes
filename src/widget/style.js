@@ -2,16 +2,20 @@
 // <style data-dev-notes> element), every rule under the `.dn-` prefix, every colour a custom property on the widget's
 // own elements so a game's CSS is never touched and can restyle it on purpose. No inline script and no external font
 // or picture.
+//
+// The accent follows the page when it asks: `--dev-notes-accent` (and `--dev-notes-on-accent`, the text on it) set on
+// :root or any ancestor is inherited into the widget's own `--dn-accent`; mount({ accent }) sets it in a rule of this
+// sheet instead. Left alone, it is the orange it always was.
 
 export const STYLE = `
-.dn-dock, .dn-box {
+.dn-dock, .dn-box, .dn-toast {
   --dn-bg: #1d1f24;
   --dn-surface: #272a31;
   --dn-text: #eceef2;
   --dn-muted: #a6abb6;
   --dn-border: #3a3e47;
-  --dn-accent: #e8913a;
-  --dn-on-accent: #1d1f24;
+  --dn-accent: var(--dev-notes-accent, #e8913a);
+  --dn-on-accent: var(--dev-notes-on-accent, #1d1f24);
   --dn-danger: #ff8a80;
   --dn-radius: 8px;
   --dn-font: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -20,7 +24,7 @@ export const STYLE = `
   color: var(--dn-text);
   box-sizing: border-box;
 }
-.dn-dock *, .dn-box * { box-sizing: border-box; font: inherit; }
+.dn-dock *, .dn-box *, .dn-toast * { box-sizing: border-box; font: inherit; }
 .dn-dock {
   position: fixed;
   left: 12px;
@@ -28,7 +32,19 @@ export const STYLE = `
   z-index: 2147483646;
   pointer-events: none;
 }
+.dn-dock.dn-at-bottom-right { left: auto; right: 12px; }
+.dn-dock.dn-at-top-left { bottom: auto; top: 12px; }
+.dn-dock.dn-at-top-right { left: auto; right: 12px; bottom: auto; top: 12px; }
 .dn-dock > * { pointer-events: auto; }
+.dn-toast {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+  pointer-events: none;
+  z-index: 2147483646;
+}
 .dn-btn {
   appearance: none;
   border: 1px solid var(--dn-border);
