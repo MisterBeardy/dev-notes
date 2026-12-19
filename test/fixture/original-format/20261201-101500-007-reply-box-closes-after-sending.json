@@ -1,0 +1,27 @@
+{
+  "note": "Reply box closes after sending; it should stay open.",
+  "createdAt": "2026-12-01T10:15:00.007Z",
+  "processed": false,
+  "summary": null,
+  "path": "/quotes/cmj3k2x9a0002abcd1234efgh?tab=messages&token=%5Bremoved%5D",
+  "ids": {
+    "quoteId": "cmj3k2x9a0002abcd1234efgh"
+  },
+  "panel": "Reply to the customer",
+  "title": "Example App",
+  "window": {
+    "width": 390,
+    "height": 844,
+    "dpr": 3
+  },
+  "theme": "dark",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "pageCommit": null,
+  "username": "op",
+  "errors": [
+    "TypeError: Cannot read properties of undefined (reading 'id')"
+  ],
+  "screenshot": "20261201-101500-007-reply-box-closes-after-sending.png",
+  "screenshotBytes": 68,
+  "screenshotError": null
+}

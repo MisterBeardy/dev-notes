@@ -1,0 +1,23 @@
+{
+  "note": "No picture this time",
+  "createdAt": "2026-12-01T10:30:00.000Z",
+  "processed": false,
+  "summary": null,
+  "path": "/",
+  "ids": {},
+  "panel": null,
+  "title": "Example App",
+  "window": {
+    "width": 1440,
+    "height": 900,
+    "dpr": 1
+  },
+  "theme": null,
+  "commit": null,
+  "pageCommit": null,
+  "username": "op",
+  "errors": [],
+  "screenshot": null,
+  "screenshotBytes": null,
+  "screenshotError": "the browser made no picture"
+}

@@ -1,0 +1,39 @@
+<!doctype html>
+<!--
+  A tiny Vite + Three.js "game" for the browser suite (test/browser). An 800x600 window: a red cube on a blue clear
+  colour in a 400x300 canvas in the middle, a green HUD box at the top left, a magenta box over the canvas's lower right corner, the page's own sand colour around them.
+  Variants by query string (main.js): ?attach=0, ?composer=1, ?dark=1, ?fixed=1.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture game</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: rgb(230, 220, 180); }
+    .scene { position: absolute; left: 200px; top: 150px; width: 400px; height: 300px; display: block; }
+    /* ?fixed=1: the canvas gets id="game", and this rule (by id) puts it at the bottom left instead. */
+    #game { position: fixed; left: 40px; top: 360px; width: 240px; height: 180px; z-index: 1; }
+    /* ?dark=1: a full-window dark layer behind the canvas. */
+    .backdrop { position: fixed; inset: 0; background: rgb(16, 16, 16); z-index: 0; }
+    .dark .scene { z-index: 1; }
+    /* A box over the canvas's lower right corner, above it: it must come out over the 3D scene in the picture. */
+    #over { position: fixed; left: 520px; top: 380px; width: 60px; height: 50px; background: rgb(200, 0, 200); z-index: 2; }
+    #hud { position: fixed; left: 20px; top: 20px; width: 150px; height: 40px; background: rgb(0, 200, 0); color: #000;
+      font: 12px/40px sans-serif; text-align: center; z-index: 2; }
+  </style>
+  <script>
+    // The game's own input, in a classic script ahead of its module: a capture-phase key listener on window (the
+    // widget's must still come first) and a bubble-phase mousedown on the document.
+    window.game = { keydowns: 0, keys: {}, mousedowns: 0, wheels: 0, opened: 0, closed: 0, frames: 0, sizes: [] };
+    window.addEventListener('keydown', (e) => { game.keydowns++; game.keys[e.code] = true; }, true);
+    window.addEventListener('keyup', (e) => { game.keys[e.code] = false; }, true);
+    document.addEventListener('mousedown', () => { game.mousedowns++; });
+    document.addEventListener('wheel', () => { game.wheels++; }, { passive: true });
+  </script>
+</head>
+<body>
+  <div id="hud">HUD</div>
+  <div id="over"></div>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

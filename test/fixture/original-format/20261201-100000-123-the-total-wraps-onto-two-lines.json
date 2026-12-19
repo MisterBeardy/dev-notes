@@ -1,0 +1,26 @@
+{
+  "note": "The total wraps onto two lines at this width.",
+  "createdAt": "2026-12-01T10:00:00.123Z",
+  "processed": true,
+  "summary": "Total kept on one line; abc1234 on fix/example",
+  "path": "/jobs/cmj3k2x9a0001abcd1234efgh",
+  "ids": {
+    "jobId": "cmj3k2x9a0001abcd1234efgh"
+  },
+  "panel": null,
+  "title": "Example App",
+  "window": {
+    "width": 1652,
+    "height": 1031,
+    "dpr": 2
+  },
+  "theme": "light",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "pageCommit": "0123456789abcdef0123456789abcdef01234567",
+  "username": "op",
+  "errors": [],
+  "screenshot": "20261201-100000-123-the-total-wraps-onto-two-lines.png",
+  "screenshotBytes": 68,
+  "screenshotError": null,
+  "processedAt": "2026-12-01T11:00:00.000Z"
+}
