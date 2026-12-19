@@ -154,6 +154,18 @@ function keeperOptions(opts) {
     return { root: process.cwd(), ...rest };
 }
 
+/**
+ * authorize()'s own Response, with no-store and nosniff added where it set none of its own (as every other answer
+ * has them, and as the Connect handler already writes it out).
+ */
+function withBaseHeaders(response) {
+    const headers = new Headers(response.headers);
+    let changed = false;
+    for (const [k, v] of Object.entries(BASE_HEADERS)) if (!headers.has(k)) { headers.set(k, v); changed = true; }
+    if (!changed) return response;
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 /** After the gate: the notes folder is never served, then the note itself. */
 async function answerNote(request, opts, keeper) {
     if (requestsNotesFolder(new URL(request.url).pathname, keeper.where)) return notFound();
@@ -167,7 +179,7 @@ async function answerNote(request, opts, keeper) {
             authorize: typeof opts.authorize === 'function' ? () => opts.authorize(request) : null,
         });
         if (!result) return jsonResponse(400, { error: keeper.E.unreadable });
-        if (result.response) return result.response;
+        if (result.response) return withBaseHeaders(result.response);
         return jsonResponse(result.status, result.body);
     } catch (e) {
         logger?.error?.('[dev-notes] the note handler failed:', e?.message || e);

@@ -35,10 +35,10 @@ function noteErrors({ maxNotes = MAX_NOTES_KEPT, perHour = NOTES_PER_HOUR } = {}
     contextTooLarge: "That note carried too much about the page.",
     extraTooLarge: "That note carried too much from the game.",
     unreadable: "That note could not be read.",
-    crossSite: "That note did not come from this page.",
-    notAllowed: "This dev server did not let that note in.",
+    crossSite: "That note did not come from a page of this site.",
+    notAllowed: "The server did not let that note in.",
     tooMany: `That is ${perHour} notes this hour. Wait a while, then send it again.`,
-    folderFull: `${maxNotes} notes are waiting in this project. Handle some, then send this one again.`,
+    folderFull: `${maxNotes} notes are waiting here. Handle some, then send this one again.`,
     notSaved: "The note could not be saved. Try again in a moment."
   };
 }
@@ -2099,6 +2099,7 @@ var STYLE = `
 var SENTINEL = "__devnotes_widget__";
 var CONFIG = "__devnotes_config__";
 var QUEUE = "__devNotesQueue";
+var SIGNED_OUT = "The note was not kept: you may be signed out. Sign in again, then send it.";
 var FIXED_HEADERS = /* @__PURE__ */ new Set(["content-type", "content-length", "x-dev-notes", "host", "origin", "cookie"]);
 function extraHeaders(headers) {
   const out = {};
@@ -2331,7 +2332,7 @@ function mount(config = {}) {
     phase = "open";
     setMode();
     showPicture();
-    hint.textContent = `Enter sends, Shift+Enter starts a new line, Esc closes. Kept in this project only, with the address, window size and ${errors.length === 1 ? "1 console error" : `${errors.length} console errors`}.`;
+    hint.textContent = `Enter sends, Shift+Enter starts a new line, Esc closes. Kept here only, with the address, window size and ${errors.length === 1 ? "1 console error" : `${errors.length} console errors`}.`;
     if (shot && shot.blob.size > MAX_SHOT_BYTES) showError(E.shotTooLarge);
     render();
     try {
@@ -2418,12 +2419,15 @@ function mount(config = {}) {
     render();
     let failure = null;
     try {
-      const res = await fetch(endpoint, { method: "POST", body: form, headers: sendHeaders, credentials: "same-origin", cache: "no-store" });
-      const body = await res.json().catch(() => null);
-      if (!res.ok || !body?.ok) failure = body?.error || `The note was not kept (the dev server answered ${res.status}).`;
-      if (res.status === 413 && shot && !leaveOut) shotRefused = true;
+      const res = await fetch(endpoint, { method: "POST", body: form, headers: sendHeaders, credentials: "same-origin", cache: "no-store", redirect: "manual" });
+      if (res.type === "opaqueredirect") failure = SIGNED_OUT;
+      else {
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body?.ok) failure = body?.error || `The note was not kept (the server answered ${res.status}).`;
+        if (res.status === 413 && shot && !leaveOut) shotRefused = true;
+      }
     } catch {
-      failure = "Could not reach the dev server. The note is still here: send it again.";
+      failure = "Could not reach the server. The note is still here: send it again.";
     }
     if (!mounted) return;
     if (failure) {

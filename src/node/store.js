@@ -1,4 +1,6 @@
-// Keeping a dev note on disk. The rules about what a note may hold are in ../core/rules.js; this is only where.
+// Keeping a dev note on disk. The rules about what a note may hold are in ../core/rules.js; this is only where. Also
+// `@misterbeardy/dev-notes/store`, for an app's own route (README, "Your own route, built on parts"): it imports
+// nothing but rules.js and node: modules, so it carries none of the build markers the handlers do.
 //
 // One note is two files with the same base name in the notes folder (`.devnotes/` by default, git-ignored):
 // `<base>.png` (when a picture was taken) and `<base>.json`. The format is the one the original app writes,

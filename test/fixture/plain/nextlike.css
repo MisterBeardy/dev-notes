@@ -1,0 +1,4 @@
+/* The Next-like page's look: an 800x600 window of one colour, a panel of another at the top left. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: rgb(230, 220, 180); }
+#panel { position: fixed; left: 20px; top: 20px; width: 150px; height: 40px; background: rgb(0, 200, 0); color: #000;
+  font: 12px/40px sans-serif; text-align: center; }

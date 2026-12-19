@@ -17,7 +17,8 @@ in code and takes notes with a route handler: see
 
 - [Install](#install) · [Vite setup](#vite-setup) · [Three.js](#threejs-the-3d-scene-in-the-picture)
   · [Keyboard and mouse](#the-keyboard-the-mouse-and-pausing)
-- [Any page: Next.js and others](#any-page-nextjs-and-others) · [A strict Content-Security-Policy](#a-strict-content-security-policy)
+- [Any page: Next.js and others](#any-page-nextjs-and-others) · [Your own route, built on parts](#your-own-route-built-on-parts)
+  · [A strict Content-Security-Policy](#a-strict-content-security-policy)
 - [What the picture contains](#what-the-picture-contains) · [Where notes are kept](#where-notes-are-kept)
   · [/notes with Claude Code](#notes-with-claude-code)
 - [Keeping it out of production](#keeping-it-out-of-production) · [Security model](#security-model)
@@ -227,7 +228,7 @@ included, until the next `mount()`.
 
 | Option | Default | What it does |
 |---|---|---|
-| `endpoint` | `'/__devnotes/note'` | Where notes are sent. A path on the page's own origin (the endpoint refuses any other origin). |
+| `endpoint` | `'/__devnotes/note'` | Where notes are sent. A path on the page's own origin (the endpoint refuses any other origin). A redirect from it is never followed: the box says the writer may be signed out, and keeps the text. |
 | `commit` | `null` | The commit the page was built from, kept as the note's `pageCommit`. |
 | `button` | `true` | Show the small Note button. |
 | `shortcut` | `true` | `true` for Alt+N, `false` for none (the button only), or `(keydownEvent) => boolean` for another key. |
@@ -281,7 +282,7 @@ about a note (`dir`, `root`, `maxNotes`, `perHour`, `secretPaths`,
 |---|---|---|
 | `remoteAddress` | none | The caller's address: a string, or `(request) => string` (may be async), from somewhere the app trusts. A `Request` carries no socket, so the handler cannot see it for itself. Never pass a header such as `X-Forwarded-For`: the caller writes those. |
 | `allowUnknownRemote` | `false` | With no `remoteAddress`, or one that gave nothing, every request gets 404 (it fails closed). `true` lets them through, and is only honest when the server listens on loopback alone: `next dev -H 127.0.0.1` (Next.js listens on every address by default, so other machines on the network could reach it). A known address that is not loopback is refused either way. A warning is logged once when it is on. |
-| `authorize` | none | `(request) => true` to let a note in: the app's own check (its sign-in, a CSRF header the page sent with `mount({ headers })`). Run after the origin checks and before the body is read; it must not read the body itself. Anything but `true` (or a throw) is 403; a `Response` is answered as it is (the Connect handler's `authorize(req)` does the same). |
+| `authorize` | none | `(request) => true` to let a note in: the app's own check (its sign-in, a CSRF header the page sent with `mount({ headers })`). Run after the origin checks and before the body is read; it must not read the body itself. Anything but `true` (or a throw) is 403; a `Response` is answered as it is, with `Cache-Control: no-store` and `nosniff` added where it set none of its own (the Connect handler's `authorize(req)` does the same). |
 | `allowedHosts` | `[]` | More `Host` names than the local ones, as Vite's `server.allowedHosts`. |
 | `allowProduction` | `false` | With `NODE_ENV=production` the handler answers 404 to everything, so a route left in a production build takes nothing. |
 | `forbidDirs` | `[]` | Folders the notes folder may not be in. Give it `['public']` if `dir` could land there. |
@@ -346,6 +347,150 @@ It fails (exit 1) when the widget is there. The server output
 (`.next/server`) should be clean too with the routes above; the widget never
 runs there, and a route left in it answers 404 in production anyway.
 
+## Your own route, built on parts
+
+The handlers above take notes from **this machine only** (a loopback
+address), and that stays so: there is no switch that opens them to other
+machines. An app that wants notes from somewhere else, such as operators
+signed in to a staging server behind a reverse proxy, writes its own route
+from the parts the handlers are made of, and **then owns every check the
+handlers would have made**: who is asking (its own sign-in), that the request
+came from its own page, the size of the body, and the rate. Get one wrong and
+anyone who can reach the route can fill the notes folder.
+
+The parts:
+
+- `@misterbeardy/dev-notes/store`: `saveNote` (keeps one note: names from
+  the store, exclusive writes, the folder's cap), `resolveNotesDir` (the
+  folder, refused when it is a link, the project itself or inside
+  `forbidDirs`), `listNotes`, `countNotes`, `FolderFull`, `NotesDirRefused`.
+  The same functions are in `./node`, but `./node` also carries the
+  package's own handlers, whose route names (`/__devnotes/`) `check-build`
+  looks for: import `./store` and a server bundle of the route stays clean.
+- `@misterbeardy/dev-notes/rules`: the limits (`MAX_BODY_BYTES`,
+  `MAX_NOTE_CHARS`, `MAX_CONTEXT_CHARS`, `MAX_EXTRA_CHARS`, `MAX_SHOT_BYTES`,
+  `NOTES_PER_HOUR`, `MAX_NOTES_KEPT`), `isPng`, `cleanContext` and
+  `cleanExtra` (what the widget sent, reduced to known fields and scrubbed),
+  `stripAddress` and `scrubText`, `isNoteName`, `makeRateLimit`, and
+  `noteErrors()` (the sentences the widget shows). It is plain code with none
+  of the widget's markers (nor does `./store`), so it may be imported
+  anywhere, a production build included.
+
+A minimal Next.js route, for a page whose widget is mounted with
+`mount({ endpoint: '/api/notes' })`:
+
+```js
+// app/api/notes/route.js: notes from signed-in operators. This route makes every check itself.
+import { saveNote, resolveNotesDir, FolderFull } from '@misterbeardy/dev-notes/store';
+import {
+    MAX_BODY_BYTES, MAX_NOTE_CHARS, MAX_CONTEXT_CHARS, MAX_EXTRA_CHARS, MAX_SHOT_BYTES,
+    isPng, cleanContext, cleanExtra, makeRateLimit, noteErrors,
+} from '@misterbeardy/dev-notes/rules';
+import { currentUser } from '@/lib/session'; // the app's own sign-in
+
+const ORIGIN = 'https://staging.example.com'; // the page's origin, exactly as the browser sends it
+const E = noteErrors();
+const limit = makeRateLimit();
+const HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+const answer = (status, body) => Response.json(body, { status, headers: HEADERS });
+let notesDir = null;
+
+/** The body, counted as it arrives: the bytes, or null once it goes past `cap` (reading stops there). */
+async function readCapped(request, cap) {
+    const chunks = [];
+    let size = 0;
+    if (request.body) {
+        const reader = request.body.getReader();
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > cap) { reader.cancel().catch(() => {}); return null; }
+            chunks.push(value);
+        }
+    }
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const c of chunks) { bytes.set(c, at); at += c.byteLength; }
+    return bytes;
+}
+
+export async function POST(request) {
+    if (process.env.NOTES_ROUTE !== 'on') return new Response('Not found.', { status: 404, headers: HEADERS });
+    // From the app's own page: its exact origin, and a header a plain form cannot send.
+    const site = request.headers.get('sec-fetch-site');
+    if (request.headers.get('origin') !== ORIGIN || (site && site !== 'same-origin')) return answer(403, { error: E.crossSite });
+    if (request.headers.get('x-dev-notes') !== '1') return answer(403, { error: E.crossSite });
+    // Signed in. Before the body is read, so a stranger's upload is never taken in.
+    const user = await currentUser(request);
+    if (!user) return answer(401, { error: E.notAllowed });
+    const type = request.headers.get('content-type') || '';
+    if (!/^multipart\/form-data\s*;.*\bboundary=/i.test(type)) return answer(415, { error: E.unreadable });
+    // A declared length over the cap is refused at once. None at all (a proxy that passes the body on in chunks) is
+    // fine: the read is counted either way, so a length that lies changes nothing.
+    const length = request.headers.get('content-length');
+    if (length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_BODY_BYTES)) return answer(413, { error: E.shotTooLarge });
+    let bytes;
+    try { bytes = await readCapped(request, MAX_BODY_BYTES); } catch { return answer(400, { error: E.unreadable }); }
+    if (!bytes) return answer(413, { error: E.shotTooLarge });
+    let form;
+    try { form = await new Response(bytes, { headers: { 'content-type': type } }).formData(); } catch { return answer(400, { error: E.unreadable }); }
+    const [note, context, extra, shot] = ['note', 'context', 'extra', 'screenshot'].map((k) => form.get(k));
+    if ([note, context, extra].some((v) => v !== null && typeof v !== 'string')) return answer(400, { error: E.unreadable });
+    const text = (note ?? '').trim();
+    if (!text) return answer(400, { error: E.empty });
+    if (text.length > MAX_NOTE_CHARS) return answer(400, { error: E.noteTooLong });
+    if (context && context.length > MAX_CONTEXT_CHARS) return answer(400, { error: E.contextTooLarge });
+    if (extra && extra.length > MAX_EXTRA_CHARS) return answer(400, { error: E.extraTooLarge });
+    let png = null;
+    if (typeof shot === 'string' && shot) return answer(400, { error: E.notPng });
+    if (shot && typeof shot === 'object') {
+        if (shot.size > MAX_SHOT_BYTES) return answer(413, { error: E.shotTooLarge });
+        png = new Uint8Array(await shot.arrayBuffer());
+        if (png.length > MAX_SHOT_BYTES) return answer(413, { error: E.shotTooLarge });
+        if (!png.length) png = null; // an empty part: no picture
+        else if (!isPng(png)) return answer(400, { error: E.notPng });
+    }
+    let cleaned;
+    try {
+        cleaned = { context: cleanContext(context ? JSON.parse(context) : {}), extra: extra ? cleanExtra(JSON.parse(extra)) : null };
+    } catch { return answer(400, { error: E.unreadable }); }
+    if (!limit.take()) return answer(429, { error: E.tooMany });
+    try {
+        notesDir ??= resolveNotesDir({ dir: '.devnotes', root: process.cwd(), forbidDirs: ['public'] });
+        const username = typeof user.name === 'string' && user.name ? user.name.slice(0, 100) : null;
+        const { name } = await saveNote({ dir: notesDir, note: text, png, username, ...cleaned });
+        return answer(200, { ok: true, name });
+    } catch (e) {
+        if (e instanceof FolderFull) return answer(507, { error: E.folderFull });
+        console.error('[notes] could not keep a note:', e?.message || e);
+        return answer(500, { error: E.notSaved });
+    }
+}
+```
+
+What it leaves to the app, and to the host:
+
+- **Its sign-in is the wall.** Everything here trusts `currentUser`: a route
+  that lets in a signed-out caller takes notes from anyone. The exact
+  `Origin` and the `X-Dev-Notes` header are what stop another site riding a
+  signed-in operator's session; a session cookie with `SameSite=Lax` or
+  `Strict` is a second wall behind them, worth having, not the one relied on.
+- **Its rate limit is per process**, as the handlers' is: a brake, not a
+  security boundary. Several instances each keep their own.
+- **The body is counted as it is read**, and the read stops past
+  `MAX_BODY_BYTES`, so a missing or lying `Content-Length` changes nothing. A
+  proxy in front can cap it as well, so a large upload never reaches the app.
+- **The notes folder is on that server**, and is never served by this route;
+  keep it out of anything the server serves (`forbidDirs`), and bring the
+  notes home by copying them into `pulled/` (below).
+- **The widget is in that build.** A staging build that mounts the widget
+  carries it, so the production build must be made separately, with
+  `check-build` run over it. A signed-out session that the app redirects to
+  its login page gets "The note was not kept: you may be signed out. Sign in
+  again, then send it." in the box, with the text kept: the widget never
+  follows a redirect, so the note is never posted to the login page.
+
 ## A strict Content-Security-Policy
 
 The widget runs under a policy with no `'unsafe-inline'` and no `'unsafe-eval'`:
@@ -368,7 +513,12 @@ picture makes a hidden `srcdoc` frame while it is drawn (modern-screenshot's,
 to read the browser's default styles); it holds no script. The browser suite
 takes a note, picture and 3D scene included, on a page served with
 `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:`,
-in Chromium, WebKit and Firefox. (On CI runners without a GL driver, Firefox
+in Chromium, WebKit and Firefox, and a page under a policy like a Next.js
+app's, `script-src 'nonce-…' 'strict-dynamic'; frame-src 'none'; img-src 'self' data: blob:`,
+that loads the widget with a dynamic `import()` from its one nonce'd module
+script: the picture is taken and nothing is refused (`frame-src 'none'` does
+not stop the `srcdoc` frame, which is a local document, not a fetched one).
+(On CI runners without a GL driver, Firefox
 has no WebGL headless, so its picture tests are skipped there and its
 keyboard and mount tests still run.)
 
@@ -467,8 +617,9 @@ Three walls:
    contains a sign of the widget (`__devnotes_widget__`, `__devnotes_keys__`,
    `__devNotesQueue`, `/__devnotes/`), including inside a script `data:` URL
    (how Vite inlines a small `?url` import). Import only
-   `@misterbeardy/dev-notes/attach` in game code, nothing else from the
-   package.
+   `@misterbeardy/dev-notes/attach` in game code, and
+   `@misterbeardy/dev-notes/rules` if the game wants the limits or the
+   scrubbing (it carries no marker); nothing else from the package.
 3. **`check-build` in CI**, the same scan over the folder a build wrote, so a
    build made some other way is checked too. Exit 1 when the widget is there;
    exit 2 when the folder holds no JavaScript, HTML, CSS, SVG or source map
@@ -537,9 +688,11 @@ notes folder is looked at. It also answers 404 to everything under
 `NODE_ENV=production`, and runs the app's own `authorize` before it reads a
 note. See [The route handler](#the-route-handler).
 
-Not in 0.2.0: taking notes from another machine (a game served from a
-container or a server on the network). That will come back with a mandatory
-token, not as an open switch.
+The handlers never take notes from another machine (a game served from a
+container, a staging server on the network): there is no switch for it. An
+app with its own sign-in that wants that writes its own route from the parts,
+and owns its checks: see
+[Your own route, built on parts](#your-own-route-built-on-parts).
 
 ## Known edges
 

@@ -19,10 +19,10 @@
       contextTooLarge: "That note carried too much about the page.",
       extraTooLarge: "That note carried too much from the game.",
       unreadable: "That note could not be read.",
-      crossSite: "That note did not come from this page.",
-      notAllowed: "This dev server did not let that note in.",
+      crossSite: "That note did not come from a page of this site.",
+      notAllowed: "The server did not let that note in.",
       tooMany: `That is ${perHour} notes this hour. Wait a while, then send it again.`,
-      folderFull: `${maxNotes} notes are waiting in this project. Handle some, then send this one again.`,
+      folderFull: `${maxNotes} notes are waiting here. Handle some, then send this one again.`,
       notSaved: "The note could not be saved. Try again in a moment."
     };
   }

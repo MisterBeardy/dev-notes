@@ -20,6 +20,8 @@
     "./attach": "./src/attach.js",
     "./widget": "./dist/widget.js",
     "./keys": "./dist/keys.js",
+    "./rules": "./src/core/rules.js",
+    "./store": "./src/node/store.js",
     "./package.json": "./package.json"
   },
   "bin": {

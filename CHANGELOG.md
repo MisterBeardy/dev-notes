@@ -10,6 +10,65 @@ under its version (see `CONTRIBUTING.md`).
 
 ## [Unreleased]
 
+### Added
+
+- `@misterbeardy/dev-notes/rules` (`src/core/rules.js`): the limits
+  (`MAX_BODY_BYTES`, `MAX_NOTE_CHARS`, `MAX_SHOT_BYTES` and the rest), `isPng`,
+  `cleanContext`, `cleanExtra`, `stripAddress`, `scrubText`, `isNoteName`,
+  `makeRateLimit` and `noteErrors()`; and `@misterbeardy/dev-notes/store`
+  (`src/node/store.js`): `saveNote`, `resolveNotesDir`, `listNotes`,
+  `countNotes`, `FolderFull`, `NotesDirRefused`, the same functions `./node`
+  has, without the package's handlers. For an app that writes its own note
+  route. Neither carries the widget's build markers: a test bundles each for
+  production and runs `check-build` over it, so either may be imported
+  anywhere (`./node` carries the handlers' `/__devnotes/` route names).
+- README, "Your own route, built on parts": a Next.js route that makes its own
+  checks (the exact origin, `X-Dev-Notes`, the app's sign-in before the body
+  is read, multipart only, the body counted as it is read and cut off past
+  the cap whatever `Content-Length` says, the field limits, a real PNG, the
+  rate) and keeps the note with `saveNote`, for notes from another machine
+  such as a staging server. The app then owns those checks; the package's
+  handlers stay loopback-only, with no switch to open them. A unit test runs
+  the README's block as written (a lying length, a chunked body with no
+  length, a body that is not multipart, a folder that cannot be written), and
+  another bundles it for the server and runs `check-build` over the result.
+- The browser suite mounts the widget on a page under a policy like a Next.js
+  app's (`script-src 'nonce-…' 'strict-dynamic'; frame-src 'none'; img-src
+  'self' data: blob:`), loaded with a dynamic `import()` from a nonce'd module
+  script: the picture is taken, modern-screenshot's hidden `srcdoc` frame is
+  made (`frame-src 'none'` does not refuse it), and no violation is reported.
+  It needs no WebGL, so it runs in Chromium, WebKit and Firefox with no skip.
+
+### Changed
+
+- The widget no longer follows a redirect from the endpoint (`fetch` with
+  `redirect: 'manual'`). An answer that is a redirect (an app sending a
+  signed-out session to its login page) shows "The note was not kept: you may
+  be signed out. Sign in again, then send it." and keeps the text in the box.
+  Before, a 302 was followed and the box said the server answered 200, a 307
+  or 308 posted the note again, picture included, to wherever it pointed, and
+  a login page that refused that POST made the box say it answered 405.
+- Wording that assumed a dev server on the writer's machine: "This dev server
+  did not let that note in." is "The server did not let that note in."; "500
+  notes are waiting in this project." is "500 notes are waiting here."; "That
+  note did not come from this page." is "That note did not come from a page of
+  this site."; the box's hint says "Kept here only" for "Kept in this project
+  only"; "the dev server answered 500" and "Could not reach the dev server"
+  say "the server".
+- `handleNoteRequest` and `createNoteRequestHandler`: a `Response` returned by
+  `authorize` gets `Cache-Control: no-store` and `X-Content-Type-Options:
+  nosniff` where it set none of its own, as every other answer has them (the
+  Connect handler already added them).
+- README: game code may import `./rules` as well as `./attach` (Keeping it out
+  of production).
+
+### Upgrading
+
+- A test or a page that matched the old sentences (above) needs the new ones.
+- An endpoint that answers a note with a redirect it means (a trailing-slash
+  redirect, say) now gets the signed-out message: point `mount({ endpoint })`
+  at the final address.
+
 ## [0.2.0] — 2026-12-18
 
 Install it with `npm install -D github:MisterBeardy/dev-notes#v0.2.0`. Nothing

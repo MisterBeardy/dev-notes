@@ -138,7 +138,7 @@ describe('who may ask', () => {
         for (const origin of ['http://evil.test', 'null', '', `https://127.0.0.1:${s.port}`, `http://127.0.0.1:${s.port + 1}`, `http://localhost:${s.port}`, `http://127.0.0.1:${s.port}/path`, `http://u:p@127.0.0.1:${s.port}`]) {
             const r = await post(s, { headers: { origin } });
             assert.equal(r.status, 403, origin);
-            assert.match(r.json.error, /did not come from this page/);
+            assert.match(r.json.error, /did not come from a page of this site/);
         }
         const { type, bytes } = await form();
         const r = await request(s.port, { method: 'POST', path: NOTE_ROUTE, body: bytes, headers: { host: s.host, 'x-dev-notes': '1', 'content-type': type } });
