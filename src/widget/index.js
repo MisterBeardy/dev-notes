@@ -10,7 +10,8 @@
 //
 // Alt+N (or the small Note button, bottom left) takes a picture of the window FIRST, then opens a box to write one
 // line about it. Enter sends, Shift+Enter is a new line, Esc closes. Send keeps the note, the picture and the page's
-// context in the project's notes folder (POST /__devnotes/note).
+// context in the server's notes folder (POST /__devnotes/note, or the page's own endpoint). An answer that is a
+// redirect (a signed-out session sent to a login page) is not followed: the box says so and keeps the text.
 //
 // While the box is open it has the keyboard and the mouse: keys.js stops every keydown and keypress before the game
 // sees it (keyup always passes, so a held key is seen coming up), and the box stops pointer, mouse, wheel, touch and
@@ -29,6 +30,8 @@ import {
 export const SENTINEL = '__devnotes_widget__';
 const CONFIG = '__devnotes_config__';
 const QUEUE = '__devNotesQueue';
+/** What the box says when the endpoint answered with a redirect, as a signed-out session gets (to a login page). */
+const SIGNED_OUT = 'The note was not kept: you may be signed out. Sign in again, then send it.';
 /** Headers a page may not set on the note request: the browser's own, and the one that marks it as ours. */
 const FIXED_HEADERS = new Set(['content-type', 'content-length', 'x-dev-notes', 'host', 'origin', 'cookie']);
 
@@ -262,7 +265,7 @@ export function mount(config = {}) {
         phase = 'open';
         setMode();
         showPicture();
-        hint.textContent = `Enter sends, Shift+Enter starts a new line, Esc closes. Kept in this project only, with the address, window size and ${errors.length === 1 ? '1 console error' : `${errors.length} console errors`}.`;
+        hint.textContent = `Enter sends, Shift+Enter starts a new line, Esc closes. Kept here only, with the address, window size and ${errors.length === 1 ? '1 console error' : `${errors.length} console errors`}.`;
         if (shot && shot.blob.size > MAX_SHOT_BYTES) showError(E.shotTooLarge);
         render();
         try { box.showModal(); } catch { box.setAttribute('open', ''); }
@@ -334,12 +337,17 @@ export function mount(config = {}) {
         render();
         let failure = null;
         try {
-            const res = await fetch(endpoint, { method: 'POST', body: form, headers: sendHeaders, credentials: 'same-origin', cache: 'no-store' });
-            const body = await res.json().catch(() => null);
-            if (!res.ok || !body?.ok) failure = body?.error || `The note was not kept (the dev server answered ${res.status}).`;
-            if (res.status === 413 && shot && !leaveOut) shotRefused = true;
+            // A redirect is never followed: an app that sends a signed-out session to its login page would otherwise
+            // have the note (a 307 or 308 sends the body again) posted to wherever that is.
+            const res = await fetch(endpoint, { method: 'POST', body: form, headers: sendHeaders, credentials: 'same-origin', cache: 'no-store', redirect: 'manual' });
+            if (res.type === 'opaqueredirect') failure = SIGNED_OUT;
+            else {
+                const body = await res.json().catch(() => null);
+                if (!res.ok || !body?.ok) failure = body?.error || `The note was not kept (the server answered ${res.status}).`;
+                if (res.status === 413 && shot && !leaveOut) shotRefused = true;
+            }
         } catch {
-            failure = 'Could not reach the dev server. The note is still here: send it again.';
+            failure = 'Could not reach the server. The note is still here: send it again.';
         }
         // Unmounted while the note was on its way: unmount() already put the picture and the keys away.
         if (!mounted) return;

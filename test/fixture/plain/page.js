@@ -7,6 +7,7 @@
 //   ?shortcut=off  mount({ shortcut: false }); ?shortcut=f2: mount({ shortcut: (e) => e.code === 'F2' })
 //   ?csrf=0        the page sends no X-CSRF header, so the app's authorize() refuses the note
 //   ?button=0      no corner button
+//   ?endpoint=302  notes go to an endpoint that redirects to /login, as an app does for a signed-out session (or 307)
 import * as THREE from '/three/three.module.js';
 import { mount } from '/widget.js';
 
@@ -32,7 +33,7 @@ if (renderer) {
 
 const shortcut = q.get('shortcut') === 'off' ? false : q.get('shortcut') === 'f2' ? (e) => e.code === 'F2' : undefined;
 const start = () => mount({
-    endpoint: '/api/dev-notes',
+    endpoint: q.get('endpoint') ? `/api/dev-notes-${q.get('endpoint')}` : '/api/dev-notes',
     commit: 'abc1234',
     button: q.get('button') !== '0',
     shortcut,

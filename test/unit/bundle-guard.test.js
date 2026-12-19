@@ -103,6 +103,39 @@ DevNotes();
         assert.match(r.text, /carries the dev-notes widget/);
         assert.match(r.text, /__devnotes_widget__/);
     });
+    test('the README\'s own route, bundled for the server (esbuild, node, production): check-build stays clean', async () => {
+        const readme = await readFile(join(REPO, 'README.md'), 'utf8');
+        const m = readme.match(/```js\n(\/\/ app\/api\/notes\/route\.js[^\n]*\n[\s\S]*?)```/);
+        assert.ok(m, 'README.md has the app/api/notes/route.js block');
+        const dir = join(root, 'own-route');
+        await mkdir(join(dir, 'lib'), { recursive: true });
+        await writeFile(join(dir, 'lib', 'session.js'), 'export async function currentUser() { return null; }\n');
+        await writeFile(join(dir, 'route.js'), m[1].replace("'@/lib/session'", "'./lib/session.js'"));
+        for (const minify of [true, false]) {
+            const out = join(dir, `out-${minify}`);
+            await build({
+                absWorkingDir: root, entryPoints: [join(dir, 'route.js')], outdir: out, bundle: true, splitting: true,
+                format: 'esm', platform: 'node', minify, logLevel: 'silent', define: { 'process.env.NODE_ENV': '"production"' },
+            });
+            const lines = [];
+            const code = await cli(['check-build', join('own-route', `out-${minify}`)], { root, out: (l) => lines.push(l), err: (l) => lines.push(l) });
+            assert.equal(code, 0, lines.join('\n'));
+        }
+    });
+    test('@misterbeardy/dev-notes/rules and ./store carry no build marker, as files or bundled for production', async () => {
+        const { findMarkers } = await import('../../src/core/markers.js');
+        const pkg = JSON.parse(await readFile(join(REPO, 'package.json'), 'utf8'));
+        assert.equal(pkg.exports['./rules'], './src/core/rules.js');
+        assert.equal(pkg.exports['./store'], './src/node/store.js');
+        assert.deepEqual(findMarkers(await readFile(join(REPO, 'src', 'core', 'rules.js'), 'utf8')), []);
+        assert.deepEqual(findMarkers(await readFile(join(REPO, 'src', 'node', 'store.js'), 'utf8')), []);
+        const source = "import { stripAddress, noteErrors, MAX_NOTE_CHARS } from '@misterbeardy/dev-notes/rules';\n"
+            + "console.log(stripAddress({ pathname: location.pathname }).url, noteErrors().empty, MAX_NOTE_CHARS);\n";
+        for (const minify of [true, false]) {
+            const r = await bundle(`rules-${minify}`, source, { minify });
+            assert.equal(r.code, 0, r.text);
+        }
+    });
     for (const [what, source] of [
         ['a static import', "import { mount } from '@misterbeardy/dev-notes/widget';\nmount();\n"],
         ['a dynamic import with no guard', "import('@misterbeardy/dev-notes/widget').then((m) => m.mount());\n"],

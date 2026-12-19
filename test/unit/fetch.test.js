@@ -154,6 +154,24 @@ describe('handleNoteRequest: authorize', () => {
         const res = await handleNoteRequest(await noteRequest(), { ...opts, authorize: () => new Response('sign in first', { status: 401 }) });
         assert.equal(res.status, 401);
         assert.equal(await res.text(), 'sign in first');
+        assert.equal(res.headers.get('cache-control'), 'no-store', 'the base headers are added');
+        assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    });
+    test("a Response that sets its own Cache-Control keeps it; its other headers and cookies are kept", async () => {
+        const answer = () => {
+            const h = new Headers({ 'cache-control': 'private, max-age=0', 'x-why': 'session' });
+            h.append('set-cookie', 'a=1; Path=/');
+            h.append('set-cookie', 'b=2; Path=/');
+            return new Response('no', { status: 401, statusText: 'Unauthorized', headers: h });
+        };
+        const res = await handleNoteRequest(await noteRequest(), { ...opts, authorize: answer });
+        assert.equal(res.status, 401);
+        assert.equal(res.statusText, 'Unauthorized');
+        assert.equal(res.headers.get('cache-control'), 'private, max-age=0');
+        assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+        assert.equal(res.headers.get('x-why'), 'session');
+        assert.deepEqual(res.headers.getSetCookie(), ['a=1; Path=/', 'b=2; Path=/']);
+        assert.equal(await res.text(), 'no');
     });
     test('it gets the request (a CSRF header the page sent through mount({ headers }))', async () => {
         const authorize = (request) => request.headers.get('x-csrf') === 'tok';

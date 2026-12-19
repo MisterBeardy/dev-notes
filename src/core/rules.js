@@ -1,5 +1,6 @@
 // The rules a dev note follows: its limits, its file names, the shortcut, and what is taken out of the page's address
-// and its console errors before a note is kept. Internal to the package (not an export of its own yet).
+// and its console errors before a note is kept. Also `@misterbeardy/dev-notes/rules`, for an app that wants the same
+// scrubbing or limits (it carries none of the widget's build markers, so it may be imported anywhere).
 //
 // Pure: no node: imports and no DOM, so the browser widget, the Node handler, the CLI and the tests share one copy of
 // every rule here. Storage is src/node/store.js.
@@ -42,10 +43,10 @@ export function noteErrors({ maxNotes = MAX_NOTES_KEPT, perHour = NOTES_PER_HOUR
         contextTooLarge: 'That note carried too much about the page.',
         extraTooLarge: 'That note carried too much from the game.',
         unreadable: 'That note could not be read.',
-        crossSite: 'That note did not come from this page.',
-        notAllowed: 'This dev server did not let that note in.',
+        crossSite: 'That note did not come from a page of this site.',
+        notAllowed: 'The server did not let that note in.',
         tooMany: `That is ${perHour} notes this hour. Wait a while, then send it again.`,
-        folderFull: `${maxNotes} notes are waiting in this project. Handle some, then send this one again.`,
+        folderFull: `${maxNotes} notes are waiting here. Handle some, then send this one again.`,
         notSaved: 'The note could not be saved. Try again in a moment.',
     };
 }

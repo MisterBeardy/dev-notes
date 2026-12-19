@@ -1,6 +1,6 @@
 {
   "name": "@misterbeardy/dev-notes",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Alt+N dev notes for web games: a line of text and a picture of the page, the 3D scene included, kept in the project in development, never in a production build. A Vite plugin, and a widget and a route handler for any other page.",
   "license": "MIT",
   "type": "module",
@@ -20,6 +20,8 @@
     "./attach": "./src/attach.js",
     "./widget": "./dist/widget.js",
     "./keys": "./dist/keys.js",
+    "./rules": "./src/core/rules.js",
+    "./store": "./src/node/store.js",
     "./package.json": "./package.json"
   },
   "bin": {
