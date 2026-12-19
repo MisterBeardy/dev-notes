@@ -592,6 +592,6 @@ describe('the pieces', () => {
         } finally { await rm(root, { recursive: true, force: true }); }
     });
     test('./node exports what the plan names', () => {
-        assert.deepEqual(Object.keys(nodeEntry).sort(), ['FolderFull', 'NotesDirRefused', 'createDevNotesHandler', 'listNotes', 'resolveNotesDir', 'saveNote']);
+        assert.deepEqual(Object.keys(nodeEntry).sort(), ['FolderFull', 'NotesDirRefused', 'createDevNotesHandler', 'createNoteRequestHandler', 'handleKeysRequest', 'handleNoteRequest', 'keysScript', 'listNotes', 'resolveNotesDir', 'saveNote']);
     });
 });

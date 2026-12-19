@@ -1,7 +1,7 @@
 # The unit tests (node --test, no browser; the plugin tests run against Vite 8 here) and the changelog check, on the
 # oldest and the newest Node the package supports; the plugin tests again against Vite 6 and 7; and a check that the
-# committed dist/ is what build.mjs makes from the sources; and the browser suite (Playwright, Chromium drawing WebGL
-# in software) against the fixture game in test/fixture/game.
+# committed dist/ is what build.mjs makes from the sources; and the browser suite (Playwright: Chromium drawing WebGL
+# in software for every spec, Firefox and WebKit for the picture) against the fixture pages in test/fixture.
 name: ci
 
 on:
@@ -16,6 +16,8 @@ permissions:
 jobs:
   unit:
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running for hours (each test also has a 60 s limit: npm test).
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +36,8 @@ jobs:
   # devDependencies, so one lockfile holds all three).
   plugin:
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running for hours (each test also has a 60 s limit: npm test).
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -52,6 +56,8 @@ jobs:
   # dist/ is committed (projects install from a git tag and do not build it). Rebuild it and fail if it differs.
   dist-is-current:
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running for hours (each test also has a 60 s limit: npm test).
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -69,10 +75,13 @@ jobs:
             exit 1
           fi
 
-  # The widget in a real browser: the keyboard and mouse while the box is open, the picture of the 3D scene, and a
-  # production build of the fixture game with no trace of the widget (test/browser).
+  # The widget in a real browser: the keyboard and mouse while the box is open, the picture of the 3D scene (also in
+  # Firefox and WebKit), the widget mounted in code under a strict Content-Security-Policy, and a production build of
+  # the fixture game with no trace of the widget (test/browser).
   browser:
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running for hours (each test also has a 60 s limit: npm test).
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -80,7 +89,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx --no -- playwright install --with-deps chromium
+      # Chromium runs every spec; Firefox and WebKit run the picture specs (test/browser/playwright.config.js).
+      - run: npx --no -- playwright install --with-deps chromium firefox webkit
       - run: npm run test:browser
       - name: Keep the failures' traces and pictures
         if: failure()

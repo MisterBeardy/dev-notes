@@ -10,6 +10,106 @@ under its version (see `CONTRIBUTING.md`).
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-18
+
+Install it with `npm install -D github:MisterBeardy/dev-notes#v0.2.0`. Nothing
+to change for a Vite game (see Upgrading); a page without Vite starts from
+"Any page: Next.js and others" in `README.md`.
+
+### Added
+
+- `@misterbeardy/dev-notes/widget`: the note widget for a page Vite does not
+  serve (a Next.js app, say). `mount({ endpoint, commit, button, shortcut,
+  headers, nonce })` returns `{ unmount, attach, open, close }`; call it from a
+  client component's effect, behind a development-only check with a dynamic
+  `import()` (README, "Any page"). `commit` is kept as the note's `pageCommit`;
+  `shortcut` is `true` (Alt+N), `false` (the button only) or a function of the
+  keydown event; `headers` adds headers to the note request (never
+  `Content-Type`, `Content-Length`, `Origin`, `Cookie`, `Host` or
+  `X-Dev-Notes`). Mounting again while one is mounted returns that one and
+  ignores the new options. `unmount()` takes every part of it away and keeps
+  what was attached for the next `mount()`, so React's StrictMode is fine;
+  after it the key listener takes no key, Alt+N included, until the next
+  `mount()`. An unmount while the picture is drawn or the note is on its way
+  is safe: the earlier call finishes without touching the page or the keys,
+  and a `mount()` made meanwhile works as usual. The dynamic `import()` goes inside the
+  `if (process.env.NODE_ENV === 'development')`, never after an early return
+  (Next's webpack build and esbuild keep the code after an early return in a
+  production bundle).
+- `handleNoteRequest(request, options)` and `createNoteRequestHandler(options)`
+  in `./node`: the note endpoint for a route handler that takes a web `Request`
+  and returns a `Response` (a Next.js App Router route). They take a note with
+  the same code as the Vite plugin's endpoint, so every check is the same
+  (same origin, `X-Dev-Notes`, the size cap, a real PNG, the hourly limit and
+  the folder's cap, never serving the notes folder), and the unit tests run one
+  table of refusals through both. A `Request` has no socket, so the caller's
+  address comes from `remoteAddress` (a string or a function); an unknown one
+  is refused with 404 unless `allowUnknownRemote: true`, which is for a server
+  listening on loopback alone (`next dev -H 127.0.0.1`) and logs a warning
+  once. The address and `Host` are checked before the notes folder is looked
+  at. Under
+  `NODE_ENV=production` they answer 404 to everything unless
+  `allowProduction: true`. The hourly limit holds across calls and across a
+  route module the dev server reloads.
+- `authorize(request)`, on both the fetch-style handler and
+  `createDevNotesHandler`: the app's own check (its sign-in, a CSRF header),
+  run after the origin checks and before the body is read (it must not read
+  the body). Only `true` lets a note in; a `Response` from it is answered as
+  it is, by both handlers; anything else, or a throw, is 403 ("This dev
+  server did not let that note in.").
+- `@misterbeardy/dev-notes/keys` (`dist/keys.js`) and `handleKeysRequest` /
+  `keysScript` in `./node`: the key listener as a classic script, for a page
+  that wants the widget to see every key before its own code does (put it
+  first in `<head>`). Without it, `mount()` adds the same listeners when it
+  runs, and a capture-phase key listener the page added on `window` before
+  that sees Alt+N and the keys typed into the open box (README).
+- The browser suite runs the picture specs in Firefox and WebKit as well as
+  Chromium (which still runs everything), and a new spec mounts the widget on
+  a page with no Vite under a strict Content-Security-Policy, with notes taken
+  by `handleNoteRequest`. A browser with no WebGL headless on the machine skips
+  only the tests that check the 3D scene, and the log says why (Firefox is
+  asked to draw WebGL in software, `webgl.force-enabled`). On GitHub's ubuntu
+  runners Firefox still has none ("Exhausted GL driver options"), so its
+  picture tests skip there; its keyboard and mount tests run. Chromium and
+  WebKit never skip: no WebGL there fails the test, so a broken setup cannot
+  pass green. Each unit test has a 60-second limit and each CI job a time limit, so a hang fails instead of
+  running on; the plugin tests no longer close Vite's dev server while it is
+  still working in the background (with Vite 6 and 7 that left the test run
+  unable to exit).
+- Tests that `check-build` fails a bundle made without Vite (esbuild) when the widget, the key listener or an
+  unguarded `attach` is in it, and passes one that loads them behind a
+  `process.env.NODE_ENV` check; and that the Vite build guard fails a build
+  with an unguarded `./widget` import and passes one behind
+  `if (import.meta.env.DEV)`.
+
+### Changed
+
+- The widget works under a strict Content-Security-Policy (no
+  `'unsafe-inline'`): its look is a constructable stylesheet
+  (`document.adoptedStyleSheets`) instead of a `<style>` element (a browser
+  without them still gets the element, with `nonce` when given), and the
+  canvas is pinned for the picture through `element.style`, not
+  `setAttribute('style')`. The picture needs `img-src data: blob:` (README, "A
+  strict Content-Security-Policy").
+- modern-screenshot, as bundled into `dist/widget.js`, is changed in one place:
+  the stylesheet it makes for a page's `@import` rules is a constructable one.
+  Chromium applied the page's policy to the `<style>` element it used, so under
+  a strict policy the whole page picture failed (only the 3D scene was kept).
+  Its notice says so.
+- The build guard's message also says how to import `./widget` (a dynamic
+  `import()` behind `if (import.meta.env.DEV)`).
+- `package.json`: `sideEffects` names `dist/keys.js` (imported for its effect),
+  and the description no longer says Vite only.
+
+### Upgrading
+
+- Nothing to do for a Vite game. The widget's `<style data-dev-notes>`
+  element is gone from the page (it is an adopted stylesheet now, which always
+  comes after the page's own styles). A game rule that restyled the widget
+  (its `.dn-` classes or `--dn-` properties) and won only by coming later in
+  the page than the widget's `<style>` now needs more specificity, such as
+  `body .dn-box`.
+
 ## [0.1.0] — 2026-12-18
 
 The first release. Install it with

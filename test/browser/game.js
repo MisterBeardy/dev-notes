@@ -53,6 +53,8 @@ export async function startGame() {
         root: p.root,
         notesDir,
         async close() {
+            // Let Vite finish what it started in the background (see `serve` in test/unit/plugin.test.js).
+            await server.waitForRequestsIdle?.();
             await server.close();
             await p.cleanup();
             await rm(notesDir, { recursive: true, force: true });
@@ -124,3 +126,28 @@ export const near = (got, want, tol = 40) => got[3] >= 250 && want.every((v, i) 
 export const COLOURS = Object.freeze({
     red: [255, 0, 0], blue: [0, 0, 255], green: [0, 255, 0], sand: [230, 220, 180], hud: [0, 200, 0], dark: [16, 16, 16], over: [200, 0, 200],
 });
+
+/**
+ * Skip the test, saying why, when this browser has no WebGL here (Firefox on a CI runner with no GL driver, say).
+ * Only the tests that draw the scene call this; none is made to pass without it. Checked on a real document (not
+ * about:blank), and the browser's own reason (webglcontextcreationerror) is printed, so a CI log says what failed.
+ *
+ * Chromium never skips: it draws WebGL in software (SwiftShader, playwright.config.js) on every machine, so no
+ * WebGL there means the suite is set up wrong, and the test FAILS rather than passing green with nothing checked.
+ */
+export async function needWebGL(test, page, browserName) {
+    await page.setContent('<!doctype html><canvas width="4" height="4"></canvas>');
+    const { gl, reason } = await page.evaluate(() => {
+        const c = document.querySelector('canvas');
+        let why = '';
+        c.addEventListener('webglcontextcreationerror', (e) => { why = e.statusMessage || 'no reason given'; });
+        let ctx = null;
+        try { ctx = c.getContext('webgl') || c.getContext('experimental-webgl'); } catch (e) { why = String(e?.message || e); }
+        return { gl: !!ctx, reason: why || (ctx ? '' : 'getContext returned null') };
+    });
+    if (!gl && browserName !== 'firefox') {
+        throw new Error(`${browserName} has no WebGL (${reason}): it should always have it here (Chromium through SwiftShader), so the suite is set up wrong (check the launch args in playwright.config.js)`);
+    }
+    if (!gl) console.log(`[${browserName}] no WebGL here (${reason}): skipping "${test.info().title}"`);
+    test.skip(!gl, `${browserName} has no WebGL headless on this machine (${reason}), so the 3D picture cannot be checked here`);
+}

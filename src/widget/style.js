@@ -1,6 +1,7 @@
-// The widget's look: one <style data-dev-notes> element, every rule under the `.dn-` prefix, every colour a custom
-// property on the widget's own elements so a game's CSS is never touched and can restyle it on purpose. No inline
-// script and no external font or picture.
+// The widget's look: one constructable stylesheet adopted by the document (or, in a browser without those, one
+// <style data-dev-notes> element), every rule under the `.dn-` prefix, every colour a custom property on the widget's
+// own elements so a game's CSS is never touched and can restyle it on purpose. No inline script and no external font
+// or picture.
 
 export const STYLE = `
 .dn-dock, .dn-box {

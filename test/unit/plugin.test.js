@@ -48,7 +48,11 @@ async function serve(root, { plugin = {}, config = {}, mode } = {}) {
     });
     await server.listen();
     const port = server.httpServer.address().port;
-    return { server, port, host: `127.0.0.1:${port}`, logger, close: () => server.close() };
+    // Closed only once Vite is idle: after it answers `GET /` it pre-transforms the page's module scripts in the
+    // background, and Vite 6 and 7 closed in the middle of that leave an esbuild request that never settles, so the
+    // test process never exits (it hung CI's vite6 job, and locally under load).
+    const close = async () => { await server.waitForRequestsIdle?.(); await server.close(); };
+    return { server, port, host: `127.0.0.1:${port}`, logger, close };
 }
 
 function get(port, path, headers = {}) {
@@ -303,6 +307,60 @@ describe('vite build', () => {
                 );
             } finally { await p.cleanup(); }
         }
+    });
+    test('./widget imported without a guard fails the build, statically or dynamically, in every mode', async () => {
+        const cases = [
+            "import { mount } from '@misterbeardy/dev-notes/widget';\nmount({ endpoint: '/api/dev-notes' });\n",
+            "import('@misterbeardy/dev-notes/widget').then((m) => m.mount());\n",
+            // A guard the bundler cannot read at build time is no guard.
+            "if (window.devNotesOn) import('@misterbeardy/dev-notes/widget').then((m) => m.mount());\n",
+        ];
+        for (const main of cases) {
+            for (const mode of ['production', 'development']) {
+                const p = await project({ main });
+                try {
+                    await assert.rejects(
+                        vite.build({ root: p.root, mode, ...silenceBuild, plugins: [devNotes()], build: { minify: false } }),
+                        (e) => /carries the dev-notes widget/.test(e.message) && /dev-notes\/widget' only with a dynamic import/.test(e.message),
+                        `${mode}: ${main}`,
+                    );
+                } finally { await p.cleanup(); }
+            }
+        }
+    });
+    test('./widget behind `if (import.meta.env.DEV)` with a dynamic import: a production build is clean', async () => {
+        const p = await project({ main: "if (import.meta.env.DEV) {\n  import('@misterbeardy/dev-notes/widget').then(({ mount }) => mount({ endpoint: '/api/dev-notes' }));\n}\nconsole.log('game');\n" });
+        // A build in mode development earlier in this process leaves NODE_ENV=development behind, and then
+        // import.meta.env.DEV is true in the next build too: start from a clean one.
+        const was = process.env.NODE_ENV;
+        delete process.env.NODE_ENV;
+        try {
+            await vite.build({ root: p.root, ...silenceBuild, plugins: [devNotes()], build: { sourcemap: true } });
+            const out = await files(join(p.root, 'dist'));
+            for (const f of out) {
+                const text = await readFile(f, 'utf8');
+                assert.deepEqual(findMarkers(text), [], f);
+                // A source map keeps the game's own source, import line and all; the widget's code is in no file.
+                if (!f.endsWith('.map')) assert.doesNotMatch(text, /modern-screenshot|dev-notes\/widget/, f);
+                assert.doesNotMatch(text, /modern-screenshot/, f);
+            }
+        } finally {
+            if (was === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = was;
+            await p.cleanup();
+        }
+    });
+    test('the same guarded import with minify: false: still clean (the dead branch is dropped by tree-shaking, not by the minifier)', async () => {
+        const p = await project({ main: "if (import.meta.env.DEV) {\n  import('@misterbeardy/dev-notes/widget').then(({ mount }) => mount());\n}\n" });
+        try {
+            let failed = null;
+            const was = process.env.NODE_ENV;
+            delete process.env.NODE_ENV;
+            try { await vite.build({ root: p.root, ...silenceBuild, plugins: [devNotes()], build: { minify: false } }); } catch (e) { failed = e; } finally {
+                if (was === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = was;
+            }
+            assert.equal(failed, null, failed?.message);
+            for (const f of await files(join(p.root, 'dist'))) assert.deepEqual(findMarkers(await readFile(f, 'utf8')), [], f);
+        } finally { await p.cleanup(); }
     });
     test('a worker that imports attach builds clean with `worker: { plugins: () => [devNotes()] }`', async () => {
         const p = await project({

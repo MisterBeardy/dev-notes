@@ -1,0 +1,6 @@
+/* The plain page's look: a file, because its Content-Security-Policy allows no inline style. Same layout as the
+   Vite fixture game: an 800x600 window, the canvas 400x300 in the middle, the HUD at the top left. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: rgb(230, 220, 180); }
+.scene { position: absolute; left: 200px; top: 150px; width: 400px; height: 300px; display: block; }
+#hud { position: fixed; left: 20px; top: 20px; width: 150px; height: 40px; background: rgb(0, 200, 0); color: #000;
+  font: 12px/40px sans-serif; text-align: center; z-index: 2; }

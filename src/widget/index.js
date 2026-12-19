@@ -1,5 +1,12 @@
 // The note widget, in the page, without a framework. The Vite plugin serves it (built into dist/widget.js) at
-// /__devnotes/widget.js, as the first module in <head>, and only under `vite` in development: never in a build.
+// /__devnotes/widget.js, as the first module in <head>, and only under `vite` in development: never in a build. Any
+// other page (a Next.js app, say) imports the same file as `@misterbeardy/dev-notes/widget` and calls mount() itself,
+// behind a development-only check (README, "Any page").
+//
+// Content-Security-Policy: no inline script, no eval, no style attribute set from script. The look is one
+// constructable stylesheet (document.adoptedStyleSheets, which a CSP does not govern), or, where a browser has none,
+// one <style> element (given `nonce` when the page passes one). The picture needs `img-src data: blob:` and the note
+// `connect-src` to reach the endpoint (README, "A strict Content-Security-Policy").
 //
 // Alt+N (or the small Note button, bottom left) takes a picture of the window FIRST, then opens a box to write one
 // line about it. Enter sends, Shift+Enter is a new line, Esc closes. Send keeps the note, the picture and the page's
@@ -22,6 +29,49 @@ import {
 export const SENTINEL = '__devnotes_widget__';
 const CONFIG = '__devnotes_config__';
 const QUEUE = '__devNotesQueue';
+/** Headers a page may not set on the note request: the browser's own, and the one that marks it as ours. */
+const FIXED_HEADERS = new Set(['content-type', 'content-length', 'x-dev-notes', 'host', 'origin', 'cookie']);
+
+/** The extra headers a page asked for, as a plain object of strings; anything else is dropped. */
+export function extraHeaders(headers) {
+    const out = {};
+    if (!headers || typeof headers !== 'object') return out;
+    const entries = typeof headers.entries === 'function' && !Array.isArray(headers) ? [...headers.entries()] : Object.entries(headers);
+    for (const [k, v] of entries) {
+        const name = String(k).trim();
+        if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(name) || FIXED_HEADERS.has(name.toLowerCase())) continue;
+        if (typeof v !== 'string' && typeof v !== 'number') continue;
+        const value = String(v);
+        if (/[\r\n\0]/.test(value)) continue;
+        out[name] = value;
+    }
+    return out;
+}
+
+/** The test for the shortcut: Alt+N (`true` or left out), never (`false`), or the page's own `(event) => boolean`. */
+export function shortcutTest(shortcut, fallback) {
+    if (shortcut === false || shortcut === null) return () => false;
+    if (typeof shortcut === 'function') return shortcut;
+    return fallback;
+}
+
+/** The widget's look on the page: an adopted stylesheet where the browser has them, else one <style>. */
+function addStyle(nonce) {
+    const doc = document;
+    try {
+        if (typeof CSSStyleSheet === 'function' && Array.isArray(doc.adoptedStyleSheets) && 'replaceSync' in CSSStyleSheet.prototype) {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(STYLE);
+            doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
+            return () => { doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((x) => x !== sheet); };
+        }
+    } catch { /* fall back to an element */ }
+    const style = el('style', { 'data-dev-notes': true });
+    if (typeof nonce === 'string' && nonce) style.nonce = nonce;
+    style.textContent = STYLE;
+    doc.head.append(style);
+    return () => style.remove();
+}
 
 const STOPPED_EVENTS = ['pointerdown', 'pointerup', 'pointermove', 'mousedown', 'mouseup', 'mousemove', 'click', 'dblclick',
     'auxclick', 'wheel', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'contextmenu'];
@@ -50,17 +100,42 @@ function openPanel() {
 }
 
 /**
- * Start the widget. `config` comes from the plugin: `endpoint` (where notes are sent, with Vite's base), `button`
- * (show the corner button), `secretPaths`, `secretQueryPaths`, `maxNotes`, `perHour`. Returns `{ unmount, attach }`.
+ * Start the widget. Under Vite the plugin passes `config`; any other page passes its own:
+ *
+ * - `endpoint`: where notes are sent, on this page's own origin ('/__devnotes/note', Vite's route).
+ * - `commit`: the commit the page was built from, kept as the note's `pageCommit` (null).
+ * - `button`: show the small Note button in the corner (true).
+ * - `shortcut`: true for Alt+N, false for none (the button only), or `(keydownEvent) => boolean`.
+ * - `headers`: more headers for the note request, such as a CSRF token the app's `authorize` checks. Content-Type,
+ *   Content-Length, Origin, Cookie, Host and X-Dev-Notes are the browser's or the widget's and are never replaced.
+ * - `nonce`: for the one <style> element, only in a browser without constructable stylesheets.
+ * - `secretPaths`, `secretQueryPaths`, `maxNotes`, `perHour`: as the endpoint's (core/rules.js).
+ *
+ * Returns `{ unmount, attach, open, close }`. Mounting again while one is mounted returns that one and ignores the new
+ * options. unmount() takes every part away; the key listener stays but takes nothing until the next mount(), and the
+ * renderers attached so far are kept for it.
  */
 export function mount(config = {}) {
     const g = globalThis;
     if (g[SENTINEL]) return g[SENTINEL].api;
-    const endpoint = typeof config.endpoint === 'string' ? config.endpoint : '/__devnotes/note';
+    if (typeof document === 'undefined' || !document.body) throw new Error('dev-notes: mount() needs a page with a <body> (call it in the browser, after the page has loaded).');
+    const endpoint = typeof config.endpoint === 'string' && config.endpoint ? config.endpoint : '/__devnotes/note';
+    const pageCommit = typeof config.commit === 'string' && config.commit ? config.commit.slice(0, 64) : null;
+    const sendHeaders = { ...extraHeaders(config.headers), 'X-Dev-Notes': '1' };
     const rules = { secretPaths: config.secretPaths || [], secretQueryPaths: config.secretQueryPaths || [] };
     const E = noteErrors({ maxNotes: config.maxNotes, perHour: config.perHour });
     const keys = installKeys(g);
+    keys.inert = false;
+    // A capture or a send left running by an earlier widget that was unmounted part-way must not leave the keys open.
+    keys.mode = 'idle';
+    // False once this widget is unmounted: a picture or a send still running then finishes without touching the
+    // shared key listener or the page (StrictMode, Fast Refresh and a new `commit` all unmount in the middle).
+    let mounted = true;
+    const previousShortcut = keys.isShortcut;
+    keys.isShortcut = shortcutTest(config.shortcut, previousShortcut);
+    if (config.shortcut === false || config.shortcut === null) keys.pending = false;
     const attached = new Set();
+    const altN = config.shortcut === undefined || config.shortcut === true;
 
     // ---- console errors, sent with the note (the last 20; errors before the widget loaded are not seen) ----
     let errors = [];
@@ -76,13 +151,11 @@ export function mount(config = {}) {
     window.addEventListener('unhandledrejection', onRejection);
 
     // ---- the page's parts ----
-    const style = el('style', { 'data-dev-notes': true });
-    style.textContent = STYLE;
-    document.head.append(style);
+    const removeStyle = addStyle(config.nonce);
 
     const dock = el('div', { className: 'dn-dock', 'data-dev-notes': true });
     const noteButton = el('button', {
-        type: 'button', className: 'dn-btn', 'aria-keyshortcuts': 'Alt+N', title: 'Write a dev note about this screen (Alt+N)', text: 'Note',
+        type: 'button', className: 'dn-btn', 'aria-keyshortcuts': altN ? 'Alt+N' : null, title: `Write a dev note about this screen${altN ? ' (Alt+N)' : ''}`, text: 'Note',
     });
     const sentLine = el('p', { className: 'dn-sent', role: 'status', text: 'Note kept.' });
     if (config.button !== false) dock.append(noteButton);
@@ -120,7 +193,10 @@ export function mount(config = {}) {
     let returnFocus = null;
     let sentTimer = null;
 
-    const setMode = () => { keys.mode = phase === 'idle' ? 'idle' : phase === 'capturing' ? 'capturing' : 'open'; };
+    const setMode = () => {
+        if (!mounted) return;
+        keys.mode = phase === 'idle' ? 'idle' : phase === 'capturing' ? 'capturing' : 'open';
+    };
     const tooLarge = () => !!shot && !dropShot && (shotRefused || shot.blob.size > MAX_SHOT_BYTES);
     const showError = (msg) => { errorLineEl.textContent = msg || ''; errorLineEl.hidden = !msg; };
     const callAll = (name) => {
@@ -170,15 +246,17 @@ export function mount(config = {}) {
         where.textContent = pageContext({ loc: window.location }, rules).path;
         try { panel = openPanel(); } catch { panel = null; }
         // The picture first, before the pointer lock is let go or onOpen runs, so it shows the game as it was.
+        let r = null;
         try {
-            const r = await takePicture({ attached: [...attached], glCanvases: keys.glCanvases });
-            if (r.blob) shot = { blob: r.blob, url: URL.createObjectURL(r.blob) };
-            shotError = r.error;
-            capture = r.capture;
+            r = await takePicture({ attached: [...attached], glCanvases: keys.glCanvases });
         } catch (e) {
-            shotError = String(e?.message || e || 'unknown').slice(0, 200);
-            capture = { dom: false, webgl: 0, method: 'none' };
+            r = { blob: null, error: String(e?.message || e || 'unknown').slice(0, 200), capture: { dom: false, webgl: 0, method: 'none' } };
         }
+        // Unmounted while the picture was drawn: drop it (no object URL is made) and leave everything alone.
+        if (!mounted) return;
+        if (r.blob) shot = { blob: r.blob, url: URL.createObjectURL(r.blob) };
+        shotError = r.error;
+        capture = r.capture;
         try { document.exitPointerLock?.(); } catch { /* not locked */ }
         callAll('onOpen');
         phase = 'open';
@@ -238,6 +316,7 @@ export function mount(config = {}) {
             height: window.innerHeight,
             dpr: window.devicePixelRatio || 1,
             theme: document.documentElement.dataset.theme || null,
+            pageCommit,
             errors,
             screenshotError: shotError || (shot && leaveOut ? 'left out by the writer' : null),
             capture,
@@ -255,13 +334,15 @@ export function mount(config = {}) {
         render();
         let failure = null;
         try {
-            const res = await fetch(endpoint, { method: 'POST', body: form, headers: { 'X-Dev-Notes': '1' }, credentials: 'same-origin', cache: 'no-store' });
+            const res = await fetch(endpoint, { method: 'POST', body: form, headers: sendHeaders, credentials: 'same-origin', cache: 'no-store' });
             const body = await res.json().catch(() => null);
             if (!res.ok || !body?.ok) failure = body?.error || `The note was not kept (the dev server answered ${res.status}).`;
             if (res.status === 413 && shot && !leaveOut) shotRefused = true;
         } catch {
             failure = 'Could not reach the dev server. The note is still here: send it again.';
         }
+        // Unmounted while the note was on its way: unmount() already put the picture and the keys away.
+        if (!mounted) return;
         if (failure) {
             phase = 'open';
             setMode();
@@ -321,28 +402,53 @@ export function mount(config = {}) {
     render();
 
     // ---- attach() ----
+    // Every registration is a queue entry `{ options, detached, detach }`, the shape the attach shim queues: the
+    // detach function handed back points at the entry, and the entry at whichever widget holds it now. unmount()
+    // puts the entries still attached back in the queue, so the next mount() (React StrictMode, a hot reload) takes
+    // them over and an earlier detach() still works.
+    const entries = new Map(); // what callAll and takePicture read -> its queue entry
+    function register(q) {
+        const rec = { ...q.options };
+        attached.add(rec);
+        entries.set(rec, q);
+        return function unregister() { attached.delete(rec); entries.delete(rec); };
+    }
     function attach(options = {}) {
-        const entry = { ...options };
-        attached.add(entry);
-        return function detach() { attached.delete(entry); };
+        const q = { options, detached: false, detach: null };
+        q.detach = register(q);
+        return function detach() {
+            q.detached = true;
+            if (typeof q.detach === 'function') q.detach();
+        };
     }
     const queued = Array.isArray(g[QUEUE]) ? g[QUEUE] : [];
-    for (const q of queued) if (q && !q.detached) q.detach = attach(q.options);
+    for (const q of queued) if (q && !q.detached) q.detach = register(q);
     g[QUEUE] = [];
 
     function unmount() {
+        mounted = false;
         clearTimeout(sentTimer);
         clearShot();
         if (box.open) box.close();
         box.remove();
         dock.remove();
-        style.remove();
+        removeStyle();
         if (console.error === patchedError) console.error = originalError;
         window.removeEventListener('error', onWindowError);
         window.removeEventListener('unhandledrejection', onRejection);
         keys.onShortcut = null;
         keys.onKey = null;
+        keys.isShortcut = previousShortcut;
         keys.mode = 'idle';
+        keys.pending = false;
+        keys.inert = true;
+        const keep = Array.isArray(g[QUEUE]) ? g[QUEUE] : [];
+        for (const [rec, q] of entries) {
+            attached.delete(rec);
+            if (!q.detached) { q.detach = null; keep.push(q); }
+        }
+        entries.clear();
+        g[QUEUE] = keep;
         delete g.__devNotes;
         delete g[SENTINEL];
     }

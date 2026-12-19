@@ -2,17 +2,20 @@
 // the 3D scene where the canvas is, the page around it, and the HUD over it. Colours are sampled as 5x5 averages with
 // a tolerance (SwiftShader and the PNG round trip are close, not exact).
 //
+// Runs in Chromium, Firefox and WebKit (playwright.config.js).
+//
 // Window 800x600. The canvas is 400x300 at (200, 150), so the window's centre is the cube's; the HUD is 150x40 at
 // (20, 20); a magenta box (60x50 at (520, 380)) sits over the canvas's lower right corner, above it; the page is
 // sand-coloured.
 import { test, expect } from '@playwright/test';
-import { startGame, readNotes, sample, near, COLOURS } from './game.js';
+import { startGame, readNotes, sample, near, needWebGL, COLOURS } from './game.js';
 
 const NOT_ATTACHED = 'WebGL canvas not attached: drawn blank';
 
 let game;
 test.beforeAll(async () => { game = await startGame(); });
 test.afterAll(async () => { await game?.close(); });
+test.beforeEach(async ({ page, browserName }) => { await needWebGL(test, page, browserName); });
 
 /** Open the game at `query`, write `text` and send it; resolves with the new note `{ name, doc, png }`. */
 async function sendNote(page, query, text) {
