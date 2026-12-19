@@ -10,6 +10,10 @@ under its version (see `CONTRIBUTING.md`).
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-19
+
+Install: `npm install -D github:MisterBeardy/dev-notes#v0.3.0`
+
 ### Added
 
 - `@misterbeardy/dev-notes/rules` (`src/core/rules.js`): the limits

@@ -30,7 +30,7 @@ As a development dependency, pinned to a release tag (there is no npm
 registry release):
 
 ```sh
-npm install -D github:MisterBeardy/dev-notes#v0.2.0
+npm install -D github:MisterBeardy/dev-notes#v0.3.0
 ```
 
 It needs Node 20 or newer and, for the Vite plugin, Vite 6.4.6+, 7.3.8+ or
