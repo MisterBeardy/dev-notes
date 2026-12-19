@@ -3,9 +3,9 @@
 //
 // - chromium: every spec, drawing WebGL in software (SwiftShader), so it runs the same on a laptop and on a CI runner
 //   with no GPU.
-// - firefox and webkit: the picture only (capture.spec.js, and mount.spec.js, the picture under a strict
-//   Content-Security-Policy with no Vite). Where a browser has no WebGL headless on the machine, those tests are
-//   skipped and say so; no assertion is loosened for them.
+// - firefox and webkit: the picture (capture.spec.js) and the widget mounted with no Vite (mount.spec.js). Where a
+//   browser has no WebGL headless on the machine, only the tests that check the 3D scene are skipped, and the log
+//   says why; no assertion is loosened for them.
 //
 // `npx --no -- playwright install chromium firefox webkit` once (CI adds --with-deps).
 import { defineConfig } from '@playwright/test';
@@ -29,7 +29,9 @@ export default defineConfig({
             name: 'chromium',
             use: { browserName: 'chromium', launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } },
         },
-        { name: 'firefox', testMatch: PICTURE, use: { browserName: 'firefox' } },
+        // webgl.force-enabled: Firefox's GPU blocklist can turn WebGL off on a machine with only software GL (a CI
+        // runner); this asks it to draw anyway, in software.
+        { name: 'firefox', testMatch: PICTURE, use: { browserName: 'firefox', launchOptions: { firefoxUserPrefs: { 'webgl.force-enabled': true } } } },
         { name: 'webkit', testMatch: PICTURE, use: { browserName: 'webkit' } },
     ],
 });

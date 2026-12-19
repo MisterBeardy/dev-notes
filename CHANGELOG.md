@@ -61,7 +61,12 @@ under its version (see `CONTRIBUTING.md`).
   Chromium (which still runs everything), and a new spec mounts the widget on
   a page with no Vite under a strict Content-Security-Policy, with notes taken
   by `handleNoteRequest`. A browser with no WebGL headless on the machine skips
-  those tests and says so.
+  only the tests that check the 3D scene, and the log says why (Firefox is
+  asked to draw WebGL in software, `webgl.force-enabled`). Each unit test has
+  a 60-second limit and each CI job a time limit, so a hang fails instead of
+  running on; the plugin tests no longer close Vite's dev server while it is
+  still working in the background (with Vite 6 and 7 that left the test run
+  unable to exit).
 - Tests that `check-build` fails a bundle made without Vite (esbuild) when the widget, the key listener or an
   unguarded `attach` is in it, and passes one that loads them behind a
   `process.env.NODE_ENV` check; and that the Vite build guard fails a build

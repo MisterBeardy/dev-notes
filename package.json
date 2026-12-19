@@ -35,10 +35,10 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/unit/*.test.js",
+    "test": "node --test --test-timeout=60000 test/unit/*.test.js",
     "check": "node scripts/check-changelog.mjs",
     "build": "node build.mjs",
-    "test:vite": "node --test test/unit/plugin.test.js",
+    "test:vite": "node --test --test-timeout=60000 test/unit/plugin.test.js",
     "test:browser": "playwright test -c test/browser/playwright.config.js"
   },
   "peerDependencies": {

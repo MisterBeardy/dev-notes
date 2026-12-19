@@ -48,7 +48,11 @@ async function serve(root, { plugin = {}, config = {}, mode } = {}) {
     });
     await server.listen();
     const port = server.httpServer.address().port;
-    return { server, port, host: `127.0.0.1:${port}`, logger, close: () => server.close() };
+    // Closed only once Vite is idle: after it answers `GET /` it pre-transforms the page's module scripts in the
+    // background, and Vite 6 and 7 closed in the middle of that leave an esbuild request that never settles, so the
+    // test process never exits (it hung CI's vite6 job, and locally under load).
+    const close = async () => { await server.waitForRequestsIdle?.(); await server.close(); };
+    return { server, port, host: `127.0.0.1:${port}`, logger, close };
 }
 
 function get(port, path, headers = {}) {

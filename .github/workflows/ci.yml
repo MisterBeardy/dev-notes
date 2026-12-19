@@ -16,6 +16,8 @@ permissions:
 jobs:
   unit:
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running for hours (each test also has a 60 s limit: npm test).
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +36,8 @@ jobs:
   # devDependencies, so one lockfile holds all three).
   plugin:
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running for hours (each test also has a 60 s limit: npm test).
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -52,6 +56,8 @@ jobs:
   # dist/ is committed (projects install from a git tag and do not build it). Rebuild it and fail if it differs.
   dist-is-current:
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running for hours (each test also has a 60 s limit: npm test).
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -74,6 +80,8 @@ jobs:
   # the fixture game with no trace of the widget (test/browser).
   browser:
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running for hours (each test also has a 60 s limit: npm test).
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

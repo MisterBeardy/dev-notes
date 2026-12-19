@@ -1,6 +1,7 @@
 // `@misterbeardy/dev-notes/widget` on a page with no Vite, under a strict Content-Security-Policy (no inline script
 // or style; pictures from data: and blob:), mounted in code with an endpoint of its own, and notes taken by the
-// fetch-style handler (plain-server.js). Runs in Chromium, Firefox and WebKit.
+// fetch-style handler (plain-server.js). Runs in Chromium, Firefox and WebKit; only the tests that check the 3D scene
+// in the picture need WebGL (and skip, saying why, without it).
 import { test, expect } from '@playwright/test';
 import { startPlain } from './plain-server.js';
 import { readNotes, sample, near, needWebGL, COLOURS } from './game.js';
@@ -56,8 +57,8 @@ function expectNear(got, want, what) {
     expect(near(got, want), `${what}: got rgba(${got.join(', ')}), want rgb(${want.join(', ')})`).toBe(true);
 }
 
+// These need no WebGL: the page runs without its scene where there is none (window.game.gl false).
 test.describe('the keyboard and the options', () => {
-    test.beforeEach(async ({ page, browserName }) => { await needWebGL(test, page, browserName); });
 
     test('with the key listener script first, the game\'s early capture listener never sees Alt+N or the typing', async ({ page }) => {
         await open(page, '?keys=1');
@@ -144,7 +145,8 @@ test.describe('the keyboard and the options', () => {
         await page.keyboard.press('KeyD');
         expect(await page.evaluate(() => window.game.keydowns)).toEqual(['KeyW', 'AltLeft', 'KeyD']);
     });
-    test('a remount (React StrictMode does one) keeps what was attached: the scene is still in the picture', async ({ page }) => {
+    test('a remount (React StrictMode does one) keeps what was attached: the scene is still in the picture', async ({ page, browserName }) => {
+        await needWebGL(test, page, browserName);
         await open(page);
         await page.evaluate(() => { window.unmountNotes(); window.mountNotes(); });
         const before = (await readNotes(site.notesDir)).length;
