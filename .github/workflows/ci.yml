@@ -1,0 +1,91 @@
+# The unit tests (node --test, no browser; the plugin tests run against Vite 8 here) and the changelog check, on the
+# oldest and the newest Node the package supports; the plugin tests again against Vite 6 and 7; and a check that the
+# committed dist/ is what build.mjs makes from the sources; and the browser suite (Playwright, Chromium drawing WebGL
+# in software) against the fixture game in test/fixture/game.
+name: ci
+
+on:
+  push:
+    # dev is where work lands; main moves only at a release.
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run check
+
+  # The same plugin tests against each older Vite the package supports (npm aliases vite6 and vite7 in
+  # devDependencies, so one lockfile holds all three).
+  plugin:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        vite: [vite6, vite7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:vite
+        env:
+          DEVNOTES_VITE: ${{ matrix.vite }}
+
+  # dist/ is committed (projects install from a git tag and do not build it). Rebuild it and fail if it differs.
+  dist-is-current:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Committed dist/ matches the sources
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            git diff --stat
+            echo "::error::dist/ is out of date. Run 'npm run build' and commit the result."
+            exit 1
+          fi
+
+  # The widget in a real browser: the keyboard and mouse while the box is open, the picture of the 3D scene, and a
+  # production build of the fixture game with no trace of the widget (test/browser).
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx --no -- playwright install --with-deps chromium
+      - run: npm run test:browser
+      - name: Keep the failures' traces and pictures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-results
+          path: test-results/
+          retention-days: 7
