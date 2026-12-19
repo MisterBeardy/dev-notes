@@ -188,7 +188,7 @@ export async function main(argv = process.argv.slice(2), { root = process.cwd(),
         if (!verb) { err(USAGE); return 2; }
         if (verb === 'help' || verb === '--help' || verb === '-h') { out(USAGE); return 0; }
         if (verb === 'pull') {
-            err('dev-notes: `pull` is not in this version (0.1.0). To read notes kept on another machine, copy their '
+            err('dev-notes: `pull` is not in this release. To read notes kept on another machine, copy their '
                 + '.png and .json files into the pulled/ folder inside the notes folder here; list and done read them there.');
             return 2;
         }

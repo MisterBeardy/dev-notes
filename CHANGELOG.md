@@ -10,6 +10,12 @@ under its version (see `CONTRIBUTING.md`).
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-18
+
+Install it with `npm install -D github:MisterBeardy/dev-notes#v0.2.0`. Nothing
+to change for a Vite game (see Upgrading); a page without Vite starts from
+"Any page: Next.js and others" in `README.md`.
+
 ### Added
 
 - `@misterbeardy/dev-notes/widget`: the note widget for a page Vite does not
@@ -62,8 +68,11 @@ under its version (see `CONTRIBUTING.md`).
   a page with no Vite under a strict Content-Security-Policy, with notes taken
   by `handleNoteRequest`. A browser with no WebGL headless on the machine skips
   only the tests that check the 3D scene, and the log says why (Firefox is
-  asked to draw WebGL in software, `webgl.force-enabled`). Each unit test has
-  a 60-second limit and each CI job a time limit, so a hang fails instead of
+  asked to draw WebGL in software, `webgl.force-enabled`). On GitHub's ubuntu
+  runners Firefox still has none ("Exhausted GL driver options"), so its
+  picture tests skip there; its keyboard and mount tests run. Chromium and
+  WebKit never skip: no WebGL there fails the test, so a broken setup cannot
+  pass green. Each unit test has a 60-second limit and each CI job a time limit, so a hang fails instead of
   running on; the plugin tests no longer close Vite's dev server while it is
   still working in the background (with Vite 6 and 7 that left the test run
   unable to exit).

@@ -166,7 +166,7 @@ describe('the command itself', () => {
     test('pull says it is not in this version; unknown commands and flags are usage mistakes', withProject(async (d) => {
         const p = run(d, ['pull']);
         assert.equal(p.code, 2);
-        assert.match(p.err, /`pull` is not in this version \(0\.1\.0\)/);
+        assert.match(p.err, /`pull` is not in this release\./);
         assert.equal(run(d, ['nope']).code, 2);
         assert.equal(run(d, ['list', '--force']).code, 2);
         assert.equal(run(d, []).code, 2);

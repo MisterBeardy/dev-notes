@@ -13,7 +13,7 @@ and the build fails if anything of it slips in.
 
 A page that is not served by Vite (a Next.js app, say) mounts the same widget
 in code and takes notes with a route handler: see
-[Any page: Next.js and others](#any-page-nextjs-and-others) (new in 0.2.0).
+[Any page: Next.js and others](#any-page-nextjs-and-others).
 
 - [Install](#install) · [Vite setup](#vite-setup) · [Three.js](#threejs-the-3d-scene-in-the-picture)
   · [Keyboard and mouse](#the-keyboard-the-mouse-and-pausing)
@@ -29,7 +29,7 @@ As a development dependency, pinned to a release tag (there is no npm
 registry release):
 
 ```sh
-npm install -D github:MisterBeardy/dev-notes#v0.1.0
+npm install -D github:MisterBeardy/dev-notes#v0.2.0
 ```
 
 It needs Node 20 or newer and, for the Vite plugin, Vite 6.4.6+, 7.3.8+ or
@@ -181,7 +181,7 @@ game's clock, so the time the box was open does not arrive as one huge frame.
 
 ## Any page: Next.js and others
 
-New in 0.2.0. A page that Vite does not serve gets the same widget from
+A page that Vite does not serve gets the same widget from
 `@misterbeardy/dev-notes/widget` and calls `mount()` itself, and the server
 takes the notes with `handleNoteRequest` from `@misterbeardy/dev-notes/node`,
 a handler that takes a web `Request` and returns a `Response`. Nothing is
@@ -367,7 +367,10 @@ gets one `<style data-dev-notes>` element instead, which needs
 picture makes a hidden `srcdoc` frame while it is drawn (modern-screenshot's,
 to read the browser's default styles); it holds no script. The browser suite
 takes a note, picture and 3D scene included, on a page served with
-`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:`.
+`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:`,
+in Chromium, WebKit and Firefox. (On CI runners without a GL driver, Firefox
+has no WebGL headless, so its picture tests are skipped there and its
+keyboard and mount tests still run.)
 
 ## What the picture contains
 

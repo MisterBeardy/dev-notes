@@ -19,9 +19,11 @@ exactly the last one. Projects install a release tag
   then `npm run test:browser` (Playwright against the fixture pages in
   `test/fixture`: every spec in Chromium, drawing WebGL in software, and the
   picture specs in Firefox and WebKit too; `--project=chromium` runs one
-  browser). A browser with no WebGL headless on the machine skips the picture
-  tests and says why; that is never fixed by loosening an assertion. CI runs all
-  three.
+  browser). Firefox with no WebGL headless on the machine skips the tests
+  that check the 3D scene and says why (it does on GitHub's ubuntu runners:
+  "Exhausted GL driver options"); Chromium and WebKit never skip, and fail
+  instead (Chromium has WebGL everywhere through SwiftShader). None of that is ever
+  fixed by loosening an assertion. CI runs all three.
 - A change to the note endpoint's checks goes in `makeNoteKeeper`
   (`src/node/handler.js`), which both the Connect handler and the fetch-style
   one (`src/node/fetch.js`) use; `test/unit/fetch.test.js` runs the same
@@ -54,6 +56,8 @@ A release goes from `dev` to `main`:
      `## [X.Y.Z] — YYYY-MM-DD` and add a fresh empty `## [Unreleased]` above
      it.
    - `npm version X.Y.Z --no-git-tag-version`, then `npm run check`.
+   - Bump the install tag in `README.md` (`#vX.Y.Z` in the Install section,
+     and anywhere else a tag is named) to the new version.
    - Commit as "Release X.Y.Z" and merge it into `dev`.
 2. **Merge `dev` into `main` with a merge commit** (`gh pr merge --merge`),
    never a squash or a rebase: a squashed release leaves `main` with a commit

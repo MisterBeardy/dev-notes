@@ -128,9 +128,12 @@ export const COLOURS = Object.freeze({
 });
 
 /**
- * Skip the test, saying why, when this browser has no WebGL here (some headless builds on some machines have none).
+ * Skip the test, saying why, when this browser has no WebGL here (Firefox on a CI runner with no GL driver, say).
  * Only the tests that draw the scene call this; none is made to pass without it. Checked on a real document (not
  * about:blank), and the browser's own reason (webglcontextcreationerror) is printed, so a CI log says what failed.
+ *
+ * Chromium never skips: it draws WebGL in software (SwiftShader, playwright.config.js) on every machine, so no
+ * WebGL there means the suite is set up wrong, and the test FAILS rather than passing green with nothing checked.
  */
 export async function needWebGL(test, page, browserName) {
     await page.setContent('<!doctype html><canvas width="4" height="4"></canvas>');
@@ -142,6 +145,9 @@ export async function needWebGL(test, page, browserName) {
         try { ctx = c.getContext('webgl') || c.getContext('experimental-webgl'); } catch (e) { why = String(e?.message || e); }
         return { gl: !!ctx, reason: why || (ctx ? '' : 'getContext returned null') };
     });
+    if (!gl && browserName !== 'firefox') {
+        throw new Error(`${browserName} has no WebGL (${reason}): it should always have it here (Chromium through SwiftShader), so the suite is set up wrong (check the launch args in playwright.config.js)`);
+    }
     if (!gl) console.log(`[${browserName}] no WebGL here (${reason}): skipping "${test.info().title}"`);
     test.skip(!gl, `${browserName} has no WebGL headless on this machine (${reason}), so the 3D picture cannot be checked here`);
 }
