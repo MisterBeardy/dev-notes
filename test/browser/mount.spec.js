@@ -34,7 +34,7 @@ test.describe('the picture and the note, under a strict CSP', () => {
         // The look came from the adopted stylesheet (no <style> element was needed), so the box is styled.
         await expect(page.locator('dialog.dn-box')).toHaveCSS('background-color', 'rgb(29, 31, 36)');
         await sendFromBox(page, 'The cube clips the HUD here');
-        await expect(page.getByText('Note kept.')).toBeVisible();
+        await expect(page.locator('.dn-sent')).toBeVisible();
         let notes = [];
         await expect.poll(async () => (notes = await readNotes(site.notesDir)).length).toBe(before + 1);
         const { doc, png } = notes.at(-1);
@@ -183,8 +183,8 @@ test.describe('the box\'s look', () => {
     async function keep(page, text) {
         await page.keyboard.press('Alt+KeyN');
         await sendFromBox(page, text);
-        await expect(page.getByText('Note kept.')).toBeVisible();
-        return page.getByText('Note kept.').boundingBox();
+        await expect(page.locator('.dn-sent')).toBeVisible();
+        return page.locator('.dn-sent').boundingBox();
     }
 
     test('by default: a placeholder for any page, the orange accent, the button bottom left, "Note kept." at the top', async ({ page }) => {
@@ -298,7 +298,7 @@ test.describe("under a Next.js-like policy (a nonce, 'strict-dynamic', frame-src
         await expect(page.locator('dialog.dn-box')).toBeVisible();
         await expect(page.locator('dialog.dn-box img.dn-thumb')).toBeVisible();
         await sendFromBox(page, 'under a nonce policy');
-        await expect(page.getByText('Note kept.')).toBeVisible();
+        await expect(page.locator('.dn-sent')).toBeVisible();
         let notes = [];
         await expect.poll(async () => (notes = await readNotes(site.notesDir)).length).toBe(before + 1);
         const { doc, png } = notes.at(-1);
@@ -317,5 +317,45 @@ test.describe("under a Next.js-like policy (a nonce, 'strict-dynamic', frame-src
         // The listener does see this policy refuse a frame, so the empty list above means nothing was refused.
         await page.evaluate(() => { const f = document.createElement('iframe'); f.src = '/login'; document.body.append(f); });
         await expect.poll(() => page.evaluate(() => window.page.violations.join(' '))).toMatch(/frame-src|child-src/);
+    });
+});
+
+// "Note kept." for a screen reader (#8): a live region added already filled is often not announced, so an empty one is
+// in the page from mount and only its words change. The visible line carries no role, so it is not read twice.
+test.describe('what a screen reader hears', () => {
+    test('one live region, empty from mount, "Note kept." when a note is kept, empty again when the line goes', async ({ page }) => {
+        await page.clock.install();
+        await open(page);
+        const said = page.locator('[role="status"]');
+        await expect(said).toHaveCount(1);
+        await expect(said).toHaveClass('dn-said');
+        await expect(said).toHaveAttribute('aria-live', 'polite');
+        await expect(said).toHaveText('');
+        // The fix is that THIS node, there and empty from mount, is the one whose words change.
+        await said.evaluate((n) => { n.dataset.fromMount = '1'; });
+        await page.keyboard.press('Alt+KeyN');
+        await sendFromBox(page, 'read this out');
+        await expect(page.locator('.dn-sent')).toBeVisible();
+        await expect(said).toHaveText('Note kept.');
+        await expect(said).toHaveCount(1);
+        await expect(said).toHaveAttribute('data-from-mount', '1');
+        await expect(page.locator('.dn-sent')).not.toHaveAttribute('role', /./);
+        await page.clock.runFor(4500);
+        await expect(page.locator('.dn-sent')).toHaveCount(0);
+        await expect(said).toHaveText('');
+        // A second note says it again: emptied when the box opens, so the words are a change.
+        await page.keyboard.press('Alt+KeyN');
+        await expect(said).toHaveText('');
+        await sendFromBox(page, 'and this one');
+        await expect(said).toHaveText('Note kept.');
+        await expect(said).toHaveAttribute('data-from-mount', '1');
+        // Out of sight, and out of the way.
+        const box = await said.boundingBox();
+        expect(box.width * box.height).toBeLessThanOrEqual(1);
+    });
+    test('unmount takes it away', async ({ page }) => {
+        await open(page);
+        await page.evaluate(() => window.unmountNotes());
+        await expect(page.locator('.dn-said')).toHaveCount(0);
     });
 });

@@ -37,9 +37,21 @@ under its version (see `CONTRIBUTING.md`).
   Next.js app's dev-tools badge covered it (#7). The button stays where it is
   while the line shows. `toast: 'corner'` puts it back.
 
+### Fixed
+
+- Screen readers announce "Note kept." (#8). A live region that was added to
+  the page with its words already in it was often not read out (VoiceOver,
+  NVDA). An empty, visually hidden one is now in the page from mount, and
+  only its text changes; the visible line no longer carries `role="status"`,
+  so the message is not read twice.
+
 ### Upgrading
 
-- Nothing to change. A page that wants the old look sets
+- A test that finds "Note kept." by its text now finds two elements (the
+  visible line and what a screen reader hears), which Playwright refuses as
+  ambiguous: use `.dn-sent` for the visible line, or `getByRole('status')`
+  for what is read out.
+- Otherwise nothing to change. A page that wants the old look sets
   `placeholder: 'The cube clips through the wall here'` and `toast: 'corner'`.
   A Next.js app whose dev-tools badge sits bottom left (the default) gives the
   button another corner: `corner: 'bottom-right'`.

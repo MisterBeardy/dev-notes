@@ -62,6 +62,19 @@ export const STYLE = `
 .dn-btn-ghost { background: transparent; }
 .dn-dock .dn-btn { opacity: 0.8; padding: 4px 10px; font-size: 12px; }
 .dn-dock .dn-btn:hover { opacity: 1; }
+/* Read by screen readers, never seen (the usual visually-hidden pattern). */
+.dn-said {
+  position: fixed !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
 .dn-sent {
   margin: 0;
   padding: 6px 12px;

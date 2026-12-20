@@ -218,7 +218,12 @@ export function mount(config = {}) {
     const noteButton = el('button', {
         type: 'button', className: 'dn-btn', 'aria-keyshortcuts': altN ? 'Alt+N' : null, title: `Write a dev note about this screen${altN ? ' (Alt+N)' : ''}`, text: 'Note',
     });
-    const sentLine = el('p', { className: toastAt === 'top' ? 'dn-sent dn-toast' : 'dn-sent', role: 'status', 'data-dev-notes': true, text: 'Note kept.' });
+    const sentLine = el('p', { className: toastAt === 'top' ? 'dn-sent dn-toast' : 'dn-sent', 'data-dev-notes': true, text: 'Note kept.' });
+    // What a screen reader hears. A live region added to the page with its words already in it is often not
+    // announced (VoiceOver, NVDA), so this one is in the page, empty, from mount, and only its text changes (#8).
+    // The visible "Note kept." above is the picture of it, and carries no role, so it is not read twice.
+    const said = el('div', { className: 'dn-said', role: 'status', 'aria-live': 'polite', 'data-dev-notes': true });
+    document.body.append(said);
     if (config.button !== false) dock.append(noteButton);
     for (const t of STOPPED_EVENTS) dock.addEventListener(t, (e) => e.stopPropagation());
     document.body.append(dock);
@@ -293,6 +298,7 @@ export function mount(config = {}) {
         if (phase !== 'idle') return;
         clearTimeout(sentTimer);
         sentLine.remove();
+        said.textContent = '';
         if (config.button !== false && !noteButton.isConnected) dock.append(noteButton);
         returnFocus = document.activeElement;
         phase = 'capturing';
@@ -427,8 +433,10 @@ export function mount(config = {}) {
         callAll('onClose');
         if (toastAt === 'top') document.body.append(sentLine);
         else { noteButton.remove(); dock.append(sentLine); }
+        said.textContent = 'Note kept.';
         sentTimer = setTimeout(() => {
             sentLine.remove();
+            said.textContent = '';
             if (config.button !== false && !noteButton.isConnected) dock.append(noteButton);
         }, 4000);
     }
@@ -499,6 +507,7 @@ export function mount(config = {}) {
         box.remove();
         dock.remove();
         sentLine.remove();
+        said.remove();
         removeStyle();
         if (console.error === patchedError) console.error = originalError;
         window.removeEventListener('error', onWindowError);

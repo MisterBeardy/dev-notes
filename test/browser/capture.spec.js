@@ -27,7 +27,7 @@ async function sendNote(page, query, text) {
     await page.locator('#dn-text').fill(text);
     await page.keyboard.press('Enter');
     await expect(page.locator('dialog.dn-box')).toBeHidden();
-    await expect(page.getByText('Note kept.')).toBeVisible();
+    await expect(page.locator('.dn-sent')).toBeVisible();
     let notes = [];
     await expect.poll(async () => (notes = await readNotes(game.notesDir)).length).toBe(before + 1);
     return notes.at(-1);

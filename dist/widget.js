@@ -2058,6 +2058,19 @@ var STYLE = `
 .dn-btn-ghost { background: transparent; }
 .dn-dock .dn-btn { opacity: 0.8; padding: 4px 10px; font-size: 12px; }
 .dn-dock .dn-btn:hover { opacity: 1; }
+/* Read by screen readers, never seen (the usual visually-hidden pattern). */
+.dn-said {
+  position: fixed !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
 .dn-sent {
   margin: 0;
   padding: 6px 12px;
@@ -2269,7 +2282,9 @@ function mount(config = {}) {
     title: `Write a dev note about this screen${altN ? " (Alt+N)" : ""}`,
     text: "Note"
   });
-  const sentLine = el("p", { className: toastAt === "top" ? "dn-sent dn-toast" : "dn-sent", role: "status", "data-dev-notes": true, text: "Note kept." });
+  const sentLine = el("p", { className: toastAt === "top" ? "dn-sent dn-toast" : "dn-sent", "data-dev-notes": true, text: "Note kept." });
+  const said = el("div", { className: "dn-said", role: "status", "aria-live": "polite", "data-dev-notes": true });
+  document.body.append(said);
   if (config.button !== false) dock.append(noteButton);
   for (const t of STOPPED_EVENTS) dock.addEventListener(t, (e) => e.stopPropagation());
   document.body.append(dock);
@@ -2347,6 +2362,7 @@ function mount(config = {}) {
     if (phase !== "idle") return;
     clearTimeout(sentTimer);
     sentLine.remove();
+    said.textContent = "";
     if (config.button !== false && !noteButton.isConnected) dock.append(noteButton);
     returnFocus = document.activeElement;
     phase = "capturing";
@@ -2501,8 +2517,10 @@ function mount(config = {}) {
       noteButton.remove();
       dock.append(sentLine);
     }
+    said.textContent = "Note kept.";
     sentTimer = setTimeout(() => {
       sentLine.remove();
+      said.textContent = "";
       if (config.button !== false && !noteButton.isConnected) dock.append(noteButton);
     }, 4e3);
   }
@@ -2586,6 +2604,7 @@ function mount(config = {}) {
     box.remove();
     dock.remove();
     sentLine.remove();
+    said.remove();
     removeStyle();
     if (console.error === patchedError) console.error = originalError;
     window.removeEventListener("error", onWindowError);
